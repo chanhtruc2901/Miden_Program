@@ -88,28 +88,28 @@
     <!-- Top App Header -->
     <header class="sticky top-0 z-30 bg-cream-200/95 backdrop-blur-md border-b border-cream-400/60 px-4 py-3">
         <div class="max-w-2xl mx-auto flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5">
-                <div class="w-10 h-10 rounded-2xl bg-earth-600 text-cream-100 flex items-center justify-center font-mono font-bold text-lg shadow-sm">
+            <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <div class="w-10 h-10 shrink-0 rounded-2xl bg-earth-600 text-cream-100 flex items-center justify-center font-mono font-bold text-lg shadow-sm">
                     M<span class="text-brand-purple">+</span>
                 </div>
-                <div>
-                    <div class="flex items-center gap-1.5">
-                        <h1 class="font-extrabold text-earth-800 text-base leading-tight tracking-tight">MIDEN FIT</h1>
-                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-brand-purple text-white tracking-wider">
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <h1 class="font-extrabold text-earth-800 text-base leading-tight tracking-tight shrink-0">MIDEN FIT</h1>
+                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-brand-purple text-white tracking-wider shrink-0">
                             Block 1 • Mechanical
                         </span>
                     </div>
-                    <p id="headerSubtitle" class="text-xs text-earth-500 font-medium">Block 1 • Tuần 2 (Tích lũy Mechanical Tension)</p>
+                    <p id="headerSubtitle" class="text-xs text-earth-500 font-medium truncate mt-0.5">Block 1 • Tuần 2 (Tích lũy Mechanical Tension)</p>
                 </div>
             </div>
 
-            <div class="flex items-center gap-2">
-                <button onclick="openSheetSyncModal()" id="btnHeaderSync" class="inline-flex items-center gap-1.5 bg-cream-100 hover:bg-white border border-cream-400 text-earth-800 px-3 py-2 rounded-2xl text-xs font-bold shadow-xs transition active:scale-95" title="Kết nối Google Sheets 2 chiều">
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="openSheetSyncModal()" id="btnHeaderSync" class="inline-flex items-center gap-1.5 bg-cream-100 hover:bg-white border border-cream-400 text-earth-800 px-2.5 sm:px-3 py-2 rounded-2xl text-xs font-bold shadow-xs transition active:scale-95" title="Kết nối Google Sheets 2 chiều">
                     <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
                     <i data-lucide="cloud" class="w-4 h-4 text-emerald-700"></i>
                     <span class="hidden sm:inline">Sheets Sync</span>
                 </button>
-                <button onclick="openAddExerciseModal(false)" class="inline-flex items-center gap-1.5 bg-earth-600 hover:bg-earth-700 text-cream-50 px-3 py-2 rounded-2xl text-xs font-bold shadow-sm transition active:scale-95">
+                <button onclick="openAddExerciseModal(false)" class="inline-flex items-center gap-1 bg-earth-600 hover:bg-earth-700 text-cream-50 px-2.5 sm:px-3 py-2 rounded-2xl text-xs font-bold shadow-sm transition active:scale-95">
                     <i data-lucide="plus-circle" class="w-4 h-4 text-brand-purple"></i>
                     <span>Thêm bài</span>
                 </button>
@@ -147,16 +147,19 @@
         <!-- VIEW 1: WORKOUT & SET LOGGER                                   -->
         <!-- ============================================================== -->
         <section id="viewTrainee" class="space-y-4">
-            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm">
-                <div class="flex items-center justify-between mb-3">
-                    <div>
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Chu kỳ hiện tại</span>
-                        <div class="flex items-center gap-2 mt-0.5">
-                            <select id="weekSelector" onchange="selectWeek(this.value)" class="bg-cream-200 border border-cream-400/70 text-earth-800 text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:border-brand-purple">
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3 overflow-hidden">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 w-full">
+                    <div class="min-w-0 w-full flex-1">
+                        <div class="flex items-center justify-between sm:justify-start gap-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Chu kỳ hiện tại</span>
+                            <span id="sessionProgressTextMobile" class="sm:hidden num-mono text-xs font-extrabold text-brand-purpleDark bg-brand-purpleLight/60 px-2.5 py-0.5 rounded-full shrink-0">0/0 bài</span>
+                        </div>
+                        <div class="mt-1.5 w-full">
+                            <select id="weekSelector" onchange="selectWeek(this.value)" class="block w-full max-w-full bg-cream-200 border border-cream-400/70 text-earth-800 text-xs sm:text-sm font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-brand-purple text-ellipsis overflow-hidden whitespace-nowrap">
                             </select>
                         </div>
                     </div>
-                    <div class="text-right">
+                    <div class="hidden sm:block text-right shrink-0">
                         <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Tiến độ buổi</span>
                         <div id="sessionProgressText" class="num-mono text-lg font-extrabold text-brand-purpleDark mt-0.5">0/0 bài</div>
                     </div>
@@ -782,12 +785,15 @@
         };
 
         // Load state from localStorage
+        const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykzXtiPE0jxjnK4u5PBspD6Q0aTDtusoWdbnyegPtz3RFf45c8e-othoS3kP_FryBO/exec';
         let appState = JSON.parse(localStorage.getItem('miden_workout_state_v2')) || DEFAULT_STATE;
-        let syncConfig = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {
-            webAppUrl: '',
-            autoSync: true,
-            lastSyncedAt: null
+        let savedSync = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {};
+        let syncConfig = {
+            webAppUrl: (savedSync.webAppUrl && savedSync.webAppUrl.trim() !== '') ? savedSync.webAppUrl.trim() : DEFAULT_WEB_APP_URL,
+            autoSync: savedSync.autoSync !== undefined ? savedSync.autoSync : true,
+            lastSyncedAt: savedSync.lastSyncedAt || null
         };
+        localStorage.setItem('miden_sheet_sync_v1', JSON.stringify(syncConfig));
 
         let activeLoggerExerciseId = null;
         let tempSetLogs = [];
@@ -946,7 +952,10 @@
             const doneExercises = session.exercises.filter(ex => ex.logs.every(l => l.done)).length;
             const totalExercises = session.exercises.length;
             const pct = totalExercises > 0 ? Math.round((doneExercises / totalExercises) * 100) : 0;
-            document.getElementById('sessionProgressText').textContent = `${doneExercises}/${totalExercises} bài`;
+            const progressLabel = `${doneExercises}/${totalExercises} bài`;
+            document.getElementById('sessionProgressText').textContent = progressLabel;
+            const mobileProgressEl = document.getElementById('sessionProgressTextMobile');
+            if (mobileProgressEl) mobileProgressEl.textContent = progressLabel;
             document.getElementById('sessionProgressBar').style.width = `${pct}%`;
 
             // Render Exercise Cards
@@ -1629,11 +1638,12 @@
         }
 
         function saveSheetSyncConfig() {
-            syncConfig.webAppUrl = document.getElementById('sheetWebAppUrl').value.trim();
+            const inputUrl = document.getElementById('sheetWebAppUrl').value.trim();
+            syncConfig.webAppUrl = inputUrl || DEFAULT_WEB_APP_URL;
             syncConfig.autoSync = document.getElementById('autoSyncToggle').checked;
             saveSyncConfigStorage();
             closeSheetSyncModal();
-            showToast(syncConfig.webAppUrl ? "✅ Đã lưu liên kết Google Sheets!" : "ℹ️ Đã tắt đồng bộ đám mây", "success");
+            showToast("✅ Đã lưu cấu hình đồng bộ Google Sheets!", "success");
         }
 
         async function syncPushToSheet(isSilent = false) {
