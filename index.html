@@ -785,11 +785,13 @@
         };
 
         // Load state from localStorage
+        const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykzXtiPE0jxjnK4u5PBspD6Q0aTDtusoWdbnyegPtz3RFf45c8e-othoS3kP_FryBO/exec';
         let appState = JSON.parse(localStorage.getItem('miden_workout_state_v2')) || DEFAULT_STATE;
-        let syncConfig = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {
-            webAppUrl: '',
-            autoSync: true,
-            lastSyncedAt: null
+        let savedSync = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {};
+        let syncConfig = {
+            webAppUrl: savedSync.webAppUrl || DEFAULT_WEB_APP_URL,
+            autoSync: savedSync.autoSync !== undefined ? savedSync.autoSync : true,
+            lastSyncedAt: savedSync.lastSyncedAt || null
         };
 
         let activeLoggerExerciseId = null;
@@ -1635,11 +1637,12 @@
         }
 
         function saveSheetSyncConfig() {
-            syncConfig.webAppUrl = document.getElementById('sheetWebAppUrl').value.trim();
+            const inputUrl = document.getElementById('sheetWebAppUrl').value.trim();
+            syncConfig.webAppUrl = inputUrl || DEFAULT_WEB_APP_URL;
             syncConfig.autoSync = document.getElementById('autoSyncToggle').checked;
             saveSyncConfigStorage();
             closeSheetSyncModal();
-            showToast(syncConfig.webAppUrl ? "✅ Đã lưu liên kết Google Sheets!" : "ℹ️ Đã tắt đồng bộ đám mây", "success");
+            showToast("✅ Đã lưu cấu hình đồng bộ Google Sheets!", "success");
         }
 
         async function syncPushToSheet(isSilent = false) {
