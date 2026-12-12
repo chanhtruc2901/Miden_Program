@@ -1,0 +1,1743 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Miden Workout — Lịch Tập & Autoregulation</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Be Vietnam Pro & Roboto Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=Roboto+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <!-- Tone.js for Rest Timer Alert Sound -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        cream: {
+                            50: '#FAF7F0',
+                            100: '#F7F3E8',
+                            200: '#EDE5D0',
+                            300: '#DFD4BA',
+                            400: '#C8B999',
+                        },
+                        earth: {
+                            500: '#8A7A63',
+                            600: '#675A47',
+                            700: '#4F4435',
+                            800: '#383025',
+                        },
+                        brand: {
+                            purple: '#CB6CE6',
+                            purpleDark: '#A84AC4',
+                            purpleLight: '#F3DDF9',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['"Be Vietnam Pro"', 'sans-serif'],
+                        mono: ['"Roboto Mono"', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #EDE5D0;
+            color: #675A47;
+            font-family: 'Be Vietnam Pro', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        .num-mono {
+            font-family: 'Roboto Mono', monospace;
+            font-variant-numeric: tabular-nums;
+        }
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0.5; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .animate-slide-up {
+            animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.03); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+        .timer-active {
+            animation: pulseRing 2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="min-h-screen pb-28 selection:bg-brand-purple selection:text-white">
+
+    <!-- Top App Header -->
+    <header class="sticky top-0 z-30 bg-cream-200/95 backdrop-blur-md border-b border-cream-400/60 px-4 py-3">
+        <div class="max-w-2xl mx-auto flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+                <div class="w-10 h-10 rounded-2xl bg-earth-600 text-cream-100 flex items-center justify-center font-mono font-bold text-lg shadow-sm">
+                    M<span class="text-brand-purple">+</span>
+                </div>
+                <div>
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="font-extrabold text-earth-800 text-base leading-tight tracking-tight">MIDEN FIT</h1>
+                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-brand-purple text-white tracking-wider">
+                            Block 1 • Mechanical
+                        </span>
+                    </div>
+                    <p id="headerSubtitle" class="text-xs text-earth-500 font-medium">Block 1 • Tuần 2 (Tích lũy Mechanical Tension)</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button onclick="openSheetSyncModal()" id="btnHeaderSync" class="inline-flex items-center gap-1.5 bg-cream-100 hover:bg-white border border-cream-400 text-earth-800 px-3 py-2 rounded-2xl text-xs font-bold shadow-xs transition active:scale-95" title="Kết nối Google Sheets 2 chiều">
+                    <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+                    <i data-lucide="cloud" class="w-4 h-4 text-emerald-700"></i>
+                    <span class="hidden sm:inline">Sheets Sync</span>
+                </button>
+                <button onclick="openAddExerciseModal(false)" class="inline-flex items-center gap-1.5 bg-earth-600 hover:bg-earth-700 text-cream-50 px-3 py-2 rounded-2xl text-xs font-bold shadow-sm transition active:scale-95">
+                    <i data-lucide="plus-circle" class="w-4 h-4 text-brand-purple"></i>
+                    <span>Thêm bài</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Floating Toast Notification -->
+    <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none w-full max-w-sm px-4"></div>
+
+    <!-- Floating Rest Timer Banner -->
+    <div id="floatingTimerBar" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md bg-earth-800 text-cream-50 rounded-2xl p-3 shadow-xl border border-earth-600 flex items-center justify-between timer-active">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-brand-purple/20 border border-brand-purple flex items-center justify-center text-brand-purple">
+                <i data-lucide="timer" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <div class="text-[11px] uppercase tracking-wider text-cream-300 font-semibold">Thời gian nghỉ</div>
+                <div id="timerDisplay" class="num-mono text-2xl font-bold text-white leading-none mt-0.5">01:30</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+            <button onclick="adjustTimer(-15)" class="px-2.5 py-2 rounded-xl bg-earth-700 hover:bg-earth-600 text-xs font-mono font-bold">-15s</button>
+            <button onclick="adjustTimer(15)" class="px-2.5 py-2 rounded-xl bg-earth-700 hover:bg-earth-600 text-xs font-mono font-bold">+15s</button>
+            <button onclick="stopTimer()" class="p-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white" title="Dừng">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Content Container -->
+    <main class="max-w-2xl mx-auto px-4 pt-4">
+
+        <!-- ============================================================== -->
+        <!-- VIEW 1: WORKOUT & SET LOGGER                                   -->
+        <!-- ============================================================== -->
+        <section id="viewTrainee" class="space-y-4">
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <div>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Chu kỳ hiện tại</span>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            <select id="weekSelector" onchange="selectWeek(this.value)" class="bg-cream-200 border border-cream-400/70 text-earth-800 text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:border-brand-purple">
+                            </select>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Tiến độ buổi</span>
+                        <div id="sessionProgressText" class="num-mono text-lg font-extrabold text-brand-purpleDark mt-0.5">0/0 bài</div>
+                    </div>
+                </div>
+
+                <div id="dayPillsContainer" class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                </div>
+            </div>
+
+            <div id="sessionHeaderCard" class="bg-earth-600 text-cream-50 rounded-3xl p-4 shadow-md relative overflow-hidden">
+                <div class="relative z-10 flex items-start justify-between gap-3">
+                    <div>
+                        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-earth-700/80 text-cream-200 text-xs font-semibold mb-2">
+                            <i data-lucide="calendar" class="w-3.5 h-3.5 text-brand-purple"></i>
+                            <span id="activeSessionDate">Thứ 2</span>
+                        </div>
+                        <h2 id="activeSessionTitle" class="text-xl font-extrabold tracking-tight text-white">LOWER A — Glute & Deadlift</h2>
+                        <p id="activeSessionFocus" class="text-xs text-cream-300 mt-1">Trọng tâm: Mechanical Tension • Mục tiêu 2–3 RIR</p>
+                    </div>
+                    <button onclick="startTimer(90)" class="shrink-0 flex flex-col items-center justify-center bg-cream-100 text-earth-800 px-3 py-2 rounded-2xl shadow hover:bg-white transition active:scale-95">
+                        <i data-lucide="clock" class="w-4 h-4 text-brand-purple mb-0.5"></i>
+                        <span class="text-[10px] font-bold">Nghỉ 90s</span>
+                    </button>
+                </div>
+                <div class="mt-4 bg-earth-800/70 h-2 rounded-full overflow-hidden">
+                    <div id="sessionProgressBar" class="bg-brand-purple h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div id="exerciseListContainer" class="space-y-3">
+            </div>
+
+            <button onclick="openAddExerciseModal(true)" class="w-full py-3.5 px-4 rounded-2xl border-2 border-dashed border-brand-purple/60 bg-brand-purpleLight/25 hover:bg-brand-purpleLight/50 text-brand-purpleDark text-xs font-extrabold flex items-center justify-center gap-2 transition active:scale-98">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Bé Mi muốn tập thêm bài / Note bài bổ sung hôm nay</span>
+            </button>
+
+            <div id="cardioCard" class="bg-cream-100 rounded-2xl p-3.5 border border-dashed border-earth-500/40 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-cream-200 flex items-center justify-center text-earth-600">
+                        <i data-lucide="heart-pulse" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-earth-800">Cardio / Giãn cơ cuối buổi</div>
+                        <div id="cardioText" class="text-xs text-earth-500">Đi bộ dốc nhẹ 15 phút (HR 120-130 bpm)</div>
+                    </div>
+                </div>
+                <button onclick="toggleCardioDone()" id="btnCardioDone" class="px-3 py-1.5 rounded-xl border border-earth-500/40 text-xs font-bold text-earth-700 hover:bg-cream-200 transition">
+                    Hoàn thành
+                </button>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- VIEW 2: PERIODIZATION & VOLUME BUILDER                         -->
+        <!-- ============================================================== -->
+        <section id="viewCoach" class="hidden space-y-4">
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-brand-purpleDark">Periodization & Volume Studio</span>
+                        <h2 class="text-lg font-extrabold text-earth-800">Thiết kế & Nhân bản Giáo án</h2>
+                    </div>
+                    <button onclick="cloneCurrentWeek()" class="inline-flex items-center gap-1.5 bg-brand-purple hover:bg-brand-purpleDark text-white text-xs font-bold px-3.5 py-2.5 rounded-2xl shadow-sm transition active:scale-95">
+                        <i data-lucide="copy-plus" class="w-4 h-4"></i>
+                        <span>Nhân bản tuần (+Overload)</span>
+                    </button>
+                </div>
+
+                <div class="bg-cream-200/80 rounded-2xl p-3 border border-cream-300">
+                    <div class="flex items-center justify-between text-xs font-bold text-earth-700 mb-2">
+                        <span>Tổng Volume Tuần (Sets hiệu dụng)</span>
+                        <span id="coachWeekLabel" class="num-mono text-brand-purpleDark">Block 1 • Tuần 2</span>
+                    </div>
+                    <div id="volumeStatsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <div id="coachDayPills" class="flex gap-1.5 overflow-x-auto no-scrollbar">
+                    </div>
+                    <button onclick="openAddExerciseModal(false)" class="shrink-0 inline-flex items-center gap-1 bg-earth-600 hover:bg-earth-700 text-cream-50 text-xs font-bold px-3 py-2 rounded-xl transition">
+                        <i data-lucide="plus" class="w-4 h-4"></i>
+                        <span>Thêm bài</span>
+                    </button>
+                </div>
+
+                <div class="border-t border-cream-300 pt-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 id="coachEditingSessionTitle" class="font-bold text-sm text-earth-800">LOWER A (Glute - Deadlift)</h3>
+                        <span class="text-[11px] text-earth-500">Bấm vào bài để chỉnh tải / RPE / Ghi chú</span>
+                    </div>
+                    <div id="coachExerciseList" class="space-y-2.5">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <h3 class="text-sm font-bold text-earth-800 flex items-center gap-1.5">
+                            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-700"></i>
+                            Đồng bộ 2 chiều Google Sheet "Lịch tập bé Mi"
+                        </h3>
+                        <p id="coachSyncSummary" class="text-xs text-earth-500 mt-0.5">Chưa cấu hình URL Web App • Đang lưu cục bộ trên máy.</p>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button onclick="openSheetSyncModal()" class="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition">
+                            Cài đặt Sync
+                        </button>
+                        <button onclick="exportSessionToClipboard()" class="px-3 py-2 rounded-xl bg-cream-200 hover:bg-cream-300 border border-cream-400 text-xs font-bold text-earth-800 transition">
+                            Copy CSV
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- VIEW 3: AUTOREGULATION 1RM & 12-WEEK ROADMAP                   -->
+        <!-- ============================================================== -->
+        <section id="viewAnalytics" class="hidden space-y-4">
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-brand-purpleDark">Target Load MIDEN</span>
+                        <h2 class="text-lg font-extrabold text-earth-800">Anchor 1RM & Est. 1RM</h2>
+                    </div>
+                    <button onclick="openRpeCalculatorModal()" class="inline-flex items-center gap-1.5 bg-earth-600 text-cream-50 text-xs font-bold px-3 py-2 rounded-xl hover:bg-earth-700 transition">
+                        <i data-lucide="calculator" class="w-3.5 h-3.5 text-brand-purple"></i>
+                        <span>Tra bảng RPE</span>
+                    </button>
+                </div>
+
+                <div id="anchorCardsContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                </div>
+            </div>
+
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3">
+                <div>
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Lộ trình tổng thể</span>
+                    <h2 class="text-lg font-extrabold text-earth-800">Phân kỳ 12 Tuần (3 Mesocycles)</h2>
+                </div>
+                <div id="roadmapListContainer" class="space-y-2">
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 inset-x-0 z-30 bg-cream-100/95 backdrop-blur-md border-t border-cream-300 px-4 py-2">
+        <div class="max-w-md mx-auto grid grid-cols-3 gap-2">
+            <button onclick="switchTab('TRAINEE')" id="navTrainee" class="flex flex-col items-center justify-center py-1.5 rounded-2xl text-brand-purpleDark bg-brand-purpleLight/60 font-bold transition">
+                <i data-lucide="dumbbell" class="w-5 h-5 mb-0.5"></i>
+                <span class="text-[11px]">Buổi tập</span>
+            </button>
+            <button onclick="switchTab('COACH')" id="navCoach" class="flex flex-col items-center justify-center py-1.5 rounded-2xl text-earth-500 hover:text-earth-800 font-semibold transition">
+                <i data-lucide="calendar-plus" class="w-5 h-5 mb-0.5"></i>
+                <span class="text-[11px]">Soạn tuần & Volume</span>
+            </button>
+            <button onclick="switchTab('ANALYTICS')" id="navAnalytics" class="flex flex-col items-center justify-center py-1.5 rounded-2xl text-earth-500 hover:text-earth-800 font-semibold transition">
+                <i data-lucide="trending-up" class="w-5 h-5 mb-0.5"></i>
+                <span class="text-[11px]">1RM & Lộ trình</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- ================================================================== -->
+    <!-- MODAL 1: SET LOGGER DRAWER (NHẬP KẾT QUẢ TỪNG SET & PLUS SET)      -->
+    <!-- ================================================================== -->
+    <div id="setLoggerModal" class="hidden fixed inset-0 z-50 bg-earth-800/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cream-100 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-cream-300 shadow-2xl overflow-hidden animate-slide-up max-h-[90vh] flex flex-col">
+            <div class="p-4 bg-cream-200 border-b border-cream-300 flex items-start justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span id="modalExTarget" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-earth-600 text-cream-50">GLUTE & HAMS</span>
+                        <span id="modalExScheme" class="num-mono text-xs font-bold text-brand-purpleDark">2 x 3+ @ 70 kg</span>
+                    </div>
+                    <h3 id="modalExName" class="text-lg font-extrabold text-earth-800 mt-1">DEADLIFT</h3>
+                </div>
+                <button onclick="closeSetLoggerModal()" class="p-2 rounded-xl bg-cream-300/70 hover:bg-cream-300 text-earth-700">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-4 overflow-y-auto space-y-4">
+                <div id="modalCoachNoteBox" class="bg-brand-purpleLight/50 border border-brand-purple/40 rounded-2xl p-3 flex items-start gap-2.5">
+                    <i data-lucide="message-circle-heart" class="w-5 h-5 text-brand-purpleDark shrink-0 mt-0.5"></i>
+                    <div>
+                        <div class="text-[11px] font-bold uppercase text-brand-purpleDark">Ghi chú bài tập</div>
+                        <p id="modalCoachNoteText" class="text-xs text-earth-800 font-medium mt-0.5">Set cuối bung sức chừa 2 cái nha mình.</p>
+                    </div>
+                </div>
+
+                <div id="modalSetsContainer" class="space-y-2.5">
+                </div>
+
+                <div id="modalEst1rmBox" class="hidden bg-cream-200 rounded-2xl p-3 border border-cream-300 flex items-center justify-between">
+                    <div>
+                        <div class="text-[11px] font-bold text-earth-500 uppercase">Ước tính 1RM từ buổi này</div>
+                        <div class="text-xs text-earth-600">Dựa trên set có RPE/Load cao nhất</div>
+                    </div>
+                    <div class="text-right">
+                        <span id="modalEst1rmValue" class="num-mono text-xl font-extrabold text-brand-purpleDark">88.2 kg</span>
+                        <div id="modalEst1rmDiff" class="num-mono text-[11px] font-bold text-emerald-700">+0.2 kg vs Anchor</div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-earth-700 mb-1">Ghi chú cảm nhận của bé Mi</label>
+                    <input type="text" id="modalTraineeNote" placeholder="Ví dụ: Hôm nay kéo nhẹ, lưng ổn, set cuối được 5 reps..." class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-sm text-earth-800 focus:outline-none focus:border-brand-purple">
+                </div>
+            </div>
+
+            <div class="p-4 bg-cream-200 border-t border-cream-300 flex items-center gap-2">
+                <button onclick="editCurrentExerciseFromLogger()" class="py-3 px-3 rounded-2xl bg-cream-300/80 hover:bg-cream-300 text-earth-800 text-xs font-bold flex items-center justify-center gap-1 transition" title="Sửa thông số bài">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                    <span>Sửa bài</span>
+                </button>
+                <button onclick="startRestFromModal()" class="flex-1 py-3 px-3 rounded-2xl bg-earth-600 hover:bg-earth-700 text-cream-50 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                    <i data-lucide="timer" class="w-4 h-4 text-brand-purple"></i>
+                    <span id="modalRestBtnText">Nghỉ 120s</span>
+                </button>
+                <button onclick="saveExerciseLog()" class="flex-[1.4] py-3 px-4 rounded-2xl bg-brand-purple hover:bg-brand-purpleDark text-white text-sm font-extrabold shadow-md transition active:scale-98">
+                    Lưu kết quả
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- MODAL 2: ADD / EDIT EXERCISE MODAL (WITH AUTOREGULATION)           -->
+    <!-- ================================================================== -->
+    <div id="exerciseEditorModal" class="hidden fixed inset-0 z-50 bg-earth-800/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cream-100 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-cream-300 shadow-2xl overflow-hidden animate-slide-up max-h-[92vh] flex flex-col">
+            <div class="p-4 bg-cream-200 border-b border-cream-300 flex items-center justify-between">
+                <h3 id="editorModalTitle" class="text-base font-extrabold text-earth-800">Thêm bài tập mới</h3>
+                <button onclick="closeExerciseEditorModal()" class="p-2 rounded-xl bg-cream-300/70 text-earth-700">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-4 overflow-y-auto space-y-3.5">
+                <input type="hidden" id="editExerciseId">
+                <div>
+                    <label class="block text-xs font-bold text-earth-700 mb-1">Tên bài tập (Chọn gợi ý hoặc tự gõ)</label>
+                    <input type="text" id="editExName" list="exerciseSuggestions" oninput="onExerciseNameChange()" placeholder="Ví dụ: HIP THRUST, CABLE KICKBACK..." class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-sm font-bold text-earth-800 focus:outline-none focus:border-brand-purple">
+                    <datalist id="exerciseSuggestions"></datalist>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-bold text-earth-700 mb-1">Nhóm cơ mục tiêu</label>
+                        <select id="editExTarget" class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs font-bold text-earth-800">
+                            <option value="GLUTE">GLUTE (Mông)</option>
+                            <option value="GLUTE & HAMS">GLUTE & HAMS (Mông & Đùi sau)</option>
+                            <option value="UPPER GLUTE">UPPER GLUTE (Mông trên)</option>
+                            <option value="QUADS">QUADS (Đùi trước)</option>
+                            <option value="LAT">LAT (Xô)</option>
+                            <option value="MID BACK & TRAPS">MID BACK & TRAPS (Lưng giữa)</option>
+                            <option value="CHEST & SHOULDER">CHEST & SHOULDER (Ngực & Vai)</option>
+                            <option value="REAR DELT">REAR DELT (Vai sau)</option>
+                            <option value="ABS & HIP FLEXOR">ABS & HIP FLEXOR (Bụng)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-earth-700 mb-1">Đơn vị tải</label>
+                        <select id="editExUnit" class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs font-bold text-earth-800">
+                            <option value="kg">kg (Tạ thường)</option>
+                            <option value="BW">BW (Trọng lượng cơ thể)</option>
+                            <option value="kg trợ lực">kg trợ lực (Máy Pull-up)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2.5">
+                    <div>
+                        <label class="block text-xs font-bold text-earth-700 mb-1">Số Sets</label>
+                        <input type="number" id="editExSets" value="3" min="1" max="10" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-3 py-2 text-sm font-bold text-earth-800">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-earth-700 mb-1">Số Reps</label>
+                        <input type="number" id="editExReps" value="10" min="1" max="50" oninput="autoComputeLoadFromRpe()" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-3 py-2 text-sm font-bold text-earth-800">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-earth-700 mb-1">Mức tạ</label>
+                        <input type="number" id="editExLoad" value="20" step="0.5" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-3 py-2 text-sm font-bold text-earth-800">
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between bg-cream-200/70 rounded-2xl p-3 border border-cream-300">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="editExPlusSet" checked class="w-4 h-4 accent-brand-purple rounded">
+                        <span class="text-xs font-bold text-earth-800">Plus Set (<span class="text-brand-purpleDark font-mono">+</span> set cuối hết sức)</span>
+                    </label>
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs font-bold text-earth-600">Nghỉ:</span>
+                        <select id="editExRest" class="num-mono bg-white border border-cream-400 rounded-lg px-2 py-1 text-xs font-bold">
+                            <option value="60">60s</option>
+                            <option value="90" selected>90s</option>
+                            <option value="120">120s</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Autoregulation Helper for Main Lifts -->
+                <div id="editorAutoRegBox" class="hidden bg-brand-purpleLight/40 border border-brand-purple/40 rounded-2xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-extrabold uppercase text-brand-purpleDark">Tính tải tự động từ Anchor 1RM</span>
+                        <span id="editorAnchorBadge" class="num-mono text-xs font-bold text-earth-800">Anchor: 88 kg</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label class="text-xs font-bold text-earth-700">Target RPE:</label>
+                        <select id="editExTargetRpe" onchange="autoComputeLoadFromRpe()" class="num-mono bg-white border border-cream-400 rounded-lg px-2.5 py-1 text-xs font-bold">
+                            <option value="">-- Tự nhập tạ --</option>
+                            <option value="7">RPE 7.0</option>
+                            <option value="7.5">RPE 7.5</option>
+                            <option value="8">RPE 8.0</option>
+                            <option value="8.5">RPE 8.5</option>
+                            <option value="9">RPE 9.0</option>
+                            <option value="9.5">RPE 9.5</option>
+                        </select>
+                        <span id="editorComputedHint" class="text-[11px] font-semibold text-brand-purpleDark ml-auto"></span>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between bg-amber-50 border border-amber-300/80 rounded-2xl p-3">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="editExAddedByMi" class="w-4 h-4 accent-amber-600 rounded">
+                        <span class="text-xs font-bold text-amber-900">Đánh dấu là bài bé Mi tự thêm / Note bổ sung</span>
+                    </label>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-earth-700 mb-1">Ghi chú kỹ thuật / Lời nhắn</label>
+                    <input type="text" id="editExNote" placeholder="Ví dụ: Dấu + là set cuối làm hết sức chừa 2 cái..." class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs text-earth-800">
+                </div>
+            </div>
+
+            <div class="p-4 bg-cream-200 border-t border-cream-300 flex items-center justify-between gap-2">
+                <button id="btnDeleteExercise" onclick="deleteEditingExercise()" class="hidden px-3.5 py-3 rounded-2xl bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-bold transition">
+                    Xóa bài
+                </button>
+                <button onclick="saveExerciseFromEditor()" class="flex-1 py-3 px-4 rounded-2xl bg-brand-purple hover:bg-brand-purpleDark text-white text-sm font-extrabold shadow-md transition">
+                    Lưu vào lịch tập
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- MODAL 3: GOOGLE SHEETS 2-WAY SYNC CONFIGURATION & ACTIONS          -->
+    <!-- ================================================================== -->
+    <div id="sheetSyncModal" class="hidden fixed inset-0 z-50 bg-earth-800/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cream-100 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-cream-300 shadow-2xl overflow-hidden animate-slide-up max-h-[92vh] flex flex-col">
+            <div class="p-4 bg-cream-200 border-b border-cream-300 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 text-emerald-700"></i>
+                    <h3 class="text-base font-extrabold text-earth-800">Kết nối Google Sheets 2 chiều</h3>
+                </div>
+                <button onclick="closeSheetSyncModal()" class="p-2 rounded-xl bg-cream-300/70 text-earth-700">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-4 overflow-y-auto space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-earth-700 mb-1">Google Apps Script Web App URL</label>
+                    <input type="url" id="sheetWebAppUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs font-mono text-earth-800 focus:outline-none focus:border-brand-purple">
+                    <p class="text-[11px] text-earth-500 mt-1">Dán URL sau khi Deploy Apps Script trong file <b>Lịch tập bé Mi</b>.</p>
+                </div>
+
+                <div class="flex items-center justify-between bg-cream-200/70 rounded-2xl p-3 border border-cream-300">
+                    <div>
+                        <div class="text-xs font-bold text-earth-800">Tự động đẩy lên Sheet khi lưu set</div>
+                        <div class="text-[11px] text-earth-500">Mỗi khi bé Mi bấm "Lưu kết quả", tự động ghi vào tab Nhật ký</div>
+                    </div>
+                    <input type="checkbox" id="autoSyncToggle" checked class="w-5 h-5 accent-brand-purple rounded">
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button onclick="syncPullFromSheet()" id="btnPullSheet" class="py-3 px-3 rounded-2xl bg-cream-200 hover:bg-cream-300 border border-cream-400 text-earth-800 text-xs font-extrabold flex items-center justify-center gap-1.5 transition">
+                        <i data-lucide="cloud-download" class="w-4 h-4 text-brand-purpleDark"></i>
+                        <span>Tải lịch từ Sheet về</span>
+                    </button>
+                    <button onclick="syncPushToSheet(false)" id="btnPushSheet" class="py-3 px-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">
+                        <i data-lucide="cloud-upload" class="w-4 h-4"></i>
+                        <span>Đẩy dữ liệu lên Sheet</span>
+                    </button>
+                </div>
+
+                <div id="lastSyncInfo" class="text-[11px] text-center text-earth-500 font-mono">
+                    Lần đồng bộ gần nhất: Chưa đồng bộ
+                </div>
+            </div>
+
+            <div class="p-4 bg-cream-200 border-t border-cream-300 flex items-center justify-end gap-2">
+                <button onclick="saveSheetSyncConfig()" class="w-full py-3 rounded-2xl bg-earth-600 hover:bg-earth-700 text-cream-50 text-xs font-extrabold transition">
+                    Lưu cấu hình kết nối
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- MODAL 4: RPE / 1RM CALCULATOR MODAL                                -->
+    <!-- ================================================================== -->
+    <div id="rpeCalcModal" class="hidden fixed inset-0 z-50 bg-earth-800/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cream-100 w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-cream-300 shadow-2xl overflow-hidden animate-slide-up">
+            <div class="p-4 bg-cream-200 border-b border-cream-300 flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-earth-800">Máy tính Autoregulation RPE / 1RM</h3>
+                <button onclick="closeRpeCalculatorModal()" class="p-2 rounded-xl bg-cream-300/70 text-earth-700">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-4 space-y-3">
+                <div class="grid grid-cols-3 gap-2">
+                    <div>
+                        <label class="block text-[11px] font-bold text-earth-600 mb-1">Mức tạ (kg)</label>
+                        <input type="number" id="calcLoad" value="75" step="2.5" oninput="runRpeCalc()" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-3 py-2 text-sm font-bold">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-earth-600 mb-1">Số Reps (1-12)</label>
+                        <input type="number" id="calcReps" value="3" min="1" max="12" oninput="runRpeCalc()" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-3 py-2 text-sm font-bold">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-earth-600 mb-1">RPE (5-10)</label>
+                        <select id="calcRpe" onchange="runRpeCalc()" class="num-mono w-full bg-white border border-cream-400 rounded-xl px-2.5 py-2 text-sm font-bold">
+                            <option value="10">10.0</option>
+                            <option value="9.5">9.5</option>
+                            <option value="9">9.0</option>
+                            <option value="8.5">8.5</option>
+                            <option value="8" selected>8.0</option>
+                            <option value="7.5">7.5</option>
+                            <option value="7">7.0</option>
+                            <option value="6.5">6.5</option>
+                            <option value="6">6.0</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="bg-cream-200 rounded-2xl p-3.5 border border-cream-300 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-bold text-earth-600">%1RM tra bảng</div>
+                        <div id="calcPctOut" class="num-mono text-lg font-extrabold text-earth-800">85.0%</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-xs font-bold text-brand-purpleDark">Ước tính 1RM (Est. 1RM)</div>
+                        <div id="calc1rmOut" class="num-mono text-2xl font-extrabold text-brand-purpleDark">88.2 kg</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. SCIENTIFIC %1RM LOOKUP MATRIX (Exact match with Target_load_MIDEN)
+        const RPE_MATRIX = {
+            "10":  [1.00, 0.95, 0.91, 0.87, 0.85, 0.83, 0.81, 0.79, 0.77, 0.75, 0.73, 0.71],
+            "9.5": [0.97, 0.93, 0.89, 0.86, 0.84, 0.82, 0.80, 0.78, 0.75, 0.73, 0.70, 0.68],
+            "9":   [0.95, 0.91, 0.87, 0.85, 0.83, 0.81, 0.79, 0.76, 0.73, 0.70, 0.67, 0.64],
+            "8.5": [0.93, 0.89, 0.86, 0.84, 0.82, 0.80, 0.78, 0.75, 0.72, 0.69, 0.66, 0.63],
+            "8":   [0.91, 0.87, 0.85, 0.83, 0.81, 0.79, 0.76, 0.73, 0.70, 0.67, 0.64, 0.61],
+            "7.5": [0.89, 0.86, 0.84, 0.82, 0.80, 0.78, 0.75, 0.72, 0.69, 0.66, 0.63, 0.60],
+            "7":   [0.87, 0.85, 0.83, 0.81, 0.79, 0.76, 0.73, 0.70, 0.67, 0.64, 0.61, 0.58],
+            "6.5": [0.85, 0.84, 0.82, 0.80, 0.78, 0.75, 0.72, 0.69, 0.66, 0.63, 0.60, 0.57],
+            "6":   [0.83, 0.82, 0.80, 0.79, 0.77, 0.74, 0.70, 0.67, 0.64, 0.60, 0.57, 0.54],
+            "5.5": [0.81, 0.80, 0.79, 0.78, 0.76, 0.73, 0.69, 0.65, 0.62, 0.59, 0.55, 0.52],
+            "5":   [0.79, 0.78, 0.78, 0.77, 0.75, 0.71, 0.68, 0.64, 0.60, 0.57, 0.53, 0.50]
+        };
+
+        const EXERCISE_LIBRARY = [
+            { name: "DEADLIFT", target: "GLUTE & HAMS", rest: 120, mainLift: "DEADLIFT" },
+            { name: "HIP THRUST", target: "GLUTE", rest: 90, mainLift: "HIP THRUST" },
+            { name: "SQUAT", target: "QUADS", rest: 120, mainLift: "SQUAT" },
+            { name: "BB BENCH PRESS", target: "CHEST & SHOULDER", rest: 90, mainLift: "BENCH PRESS" },
+            { name: "RDL", target: "GLUTE & HAMS", rest: 90 },
+            { name: "DEFICIT RDL", target: "GLUTE & HAMS", rest: 90 },
+            { name: "B STANCE RDL", target: "GLUTE", rest: 90 },
+            { name: "BULGARIAN SPLIT SQUAT", target: "GLUTE", rest: 90 },
+            { name: "LEG PRESS", target: "QUADS", rest: 90 },
+            { name: "HIP EXTENSION", target: "GLUTE", rest: 60 },
+            { name: "HIP ABDUCTION", target: "UPPER GLUTE", rest: 60 },
+            { name: "ADDUCTOR MACHINE", target: "GLUTE", rest: 60 },
+            { name: "CABLE KICKBACK", target: "UPPER GLUTE", rest: 60 },
+            { name: "PULLUPS W MACHINE", target: "LAT", rest: 90 },
+            { name: "SA LAT PULLDOWN", target: "LAT", rest: 90 },
+            { name: "SEATED CABLE ROW", target: "MID BACK & TRAPS", rest: 90 },
+            { name: "DB BENCH OVER ROW", target: "MID BACK & TRAPS", rest: 90 },
+            { name: "T BAR ROW", target: "MID BACK & TRAPS", rest: 90 },
+            { name: "CABLE PULLOVER", target: "LAT", rest: 60 },
+            { name: "INCLINE DB PRESS", target: "CHEST & SHOULDER", rest: 60 },
+            { name: "REAR DELT FLYES", target: "REAR DELT", rest: 60 },
+            { name: "SCAPULLAR PULLUPS", target: "MID BACK & TRAPS", rest: 60 },
+            { name: "LEG RAISES", target: "ABS & HIP FLEXOR", rest: 60 },
+            { name: "DRAGON FLAG", target: "ABS & HIP FLEXOR", rest: 60 }
+        ];
+
+        const ROADMAP_12_WEEKS = [
+            { week: "Tuần 1", meso: "Meso 1: Baseline (Block 1)", focus: "Tích lũy cơ học (Mechanical Tension)", reps: "6–10 reps", rir: "3 RIR", glute: 24, back: 16, status: "Đã tập" },
+            { week: "Tuần 2", meso: "Meso 1: Baseline (Block 1)", focus: "Tăng tải tiến triển (Progressive Overload)", reps: "6–10 reps", rir: "2–3 RIR", glute: 26, back: 18, status: "Đang tập" },
+            { week: "Tuần 3", meso: "Meso 1: Baseline (Block 1)", focus: "Đỉnh căng cơ học Block 1", reps: "6–10 reps", rir: "2 RIR", glute: 28, back: 20, status: "Chưa tập" },
+            { week: "Tuần 4", meso: "Meso 1: Baseline (Block 1)", focus: "Đỉnh căng cơ học Block 1", reps: "6–10 reps", rir: "1–2 RIR", glute: 30, back: 22, status: "Chưa tập" },
+            { week: "Tuần 5–8", meso: "Meso 2: Hypertrophic", focus: "Mở rộng khối lượng & Áp lực chuyển hóa", reps: "8–12 reps", rir: "2–3 RIR", glute: 30, back: 22, status: "Chưa tập" },
+            { week: "Tuần 9–12", meso: "Meso 3: Overreaching", focus: "Đa dải rep & Đỉnh Volume (Peak)", reps: "6–12 & 15–25", rir: "2–3 RIR", glute: 34, back: 26, status: "Chưa tập" }
+        ];
+
+        function buildLogs(sets, load, reps, doneCount = 0) {
+            const arr = [];
+            for (let i = 1; i <= sets; i++) {
+                arr.push({
+                    set: i,
+                    load: load,
+                    reps: reps,
+                    rpe: 8.0,
+                    done: i <= doneCount
+                });
+            }
+            return arr;
+        }
+
+        const DEFAULT_STATE = {
+            activeTab: 'TRAINEE',
+            selectedWeekId: 'B1_W2',
+            selectedDayIndex: 0,
+            anchors: {
+                "DEADLIFT": { anchor: 88.0, latest: 87.9, peak: 88.2, tests: 4 },
+                "HIP THRUST": { anchor: 166.7, latest: 166.7, peak: 166.7, tests: 1 },
+                "SQUAT": { anchor: 61.7, latest: 61.7, peak: 61.7, tests: 1 },
+                "BENCH PRESS": { anchor: 27.5, latest: 27.5, peak: 27.5, tests: 2 }
+            },
+            weeks: [
+                {
+                    id: 'B1_W2',
+                    label: 'Block 1 • Tuần 2 (Tích lũy Mechanical Tension)',
+                    targetGluteSets: 26,
+                    targetBackSets: 18,
+                    sessions: [
+                        {
+                            id: 'S_MON',
+                            dayShort: 'Thứ 2',
+                            dateLabel: 'Thứ 2 • Block 1 (Accumulation)',
+                            title: 'GLUTE & DEADLIFT',
+                            focus: 'Mechanical Tension • Mục tiêu 2–3 RIR',
+                            cardio: 'Giãn cơ gân kheo & hông 10 phút',
+                            cardioDone: false,
+                            exercises: [
+                                { id: 'EX1', name: 'DEADLIFT', target: 'GLUTE & HAMS', sets: 2, reps: 3, plusSet: true, load: 70, unit: 'kg', rest: 120, note: 'Dấu + là set cuối làm hết sức chừa 2 cái nha mình', traineeNote: '', addedByMi: false, logs: buildLogs(2, 70, 3, 0) },
+                                { id: 'EX2', name: 'HIP THRUST', target: 'GLUTE', sets: 3, reps: 10, plusSet: true, load: 110, unit: 'kg', rest: 90, note: 'Giữ đỉnh siết mông 1 giây mỗi rep', traineeNote: '', addedByMi: false, logs: buildLogs(3, 110, 10, 0) },
+                                { id: 'EX3', name: 'PULLUPS W MACHINE', target: 'LAT', sets: 3, reps: 3, plusSet: true, load: 60, unit: 'kg trợ lực', rest: 90, note: 'Trợ lực 60kg, kéo ngực chạm thanh', traineeNote: '', addedByMi: false, logs: buildLogs(3, 60, 3, 0) },
+                                { id: 'EX4', name: 'BULGARIAN SPLIT SQUAT', target: 'GLUTE', sets: 2, reps: 12, plusSet: true, load: 15, unit: 'kg', rest: 90, note: 'Đổ thân nhẹ về trước để ăn sâu vào mông', traineeNote: '', addedByMi: false, logs: buildLogs(2, 15, 12, 0) },
+                                { id: 'EX5', name: 'B STANCE RDL', target: 'GLUTE', sets: 2, reps: 12, plusSet: true, load: 27.5, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(2, 27.5, 12, 0) }
+                            ]
+                        },
+                        {
+                            id: 'S_TUE',
+                            dayShort: 'Thứ 3',
+                            dateLabel: 'Thứ 3 • Block 1 (Accumulation)',
+                            title: 'UPPER A — Chest & Back',
+                            focus: 'Phát triển độ rộng xô & sức đẩy thân trên • 2–3 RIR',
+                            cardio: 'Đi bộ dốc nhẹ 15 phút',
+                            cardioDone: false,
+                            exercises: [
+                                { id: 'EX6', name: 'BB BENCH PRESS', target: 'CHEST & SHOULDER', sets: 3, reps: 8, plusSet: true, load: 20, unit: 'kg', rest: 90, note: 'Hạ tạ có kiểm soát, set cuối bung sức', traineeNote: '', addedByMi: false, logs: buildLogs(3, 20, 8, 0) },
+                                { id: 'EX7', name: 'SA LAT PULLDOWN', target: 'LAT', sets: 3, reps: 6, plusSet: false, load: 30, unit: 'kg', rest: 90, note: 'Kéo khuỷu tay sát hông', traineeNote: '', addedByMi: false, logs: buildLogs(3, 30, 6, 0) },
+                                { id: 'EX8', name: 'SEATED CABLE ROW', target: 'MID BACK & TRAPS', sets: 3, reps: 10, plusSet: true, load: 24, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 24, 10, 0) },
+                                { id: 'EX9', name: 'SA DB ROW', target: 'LAT', sets: 3, reps: 10, plusSet: true, load: 15, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 15, 10, 0) },
+                                { id: 'EX10', name: 'REAR DELT FLYES', target: 'REAR DELT', sets: 2, reps: 15, plusSet: false, load: 5, unit: 'kg', rest: 60, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(2, 5, 15, 0) }
+                            ]
+                        },
+                        {
+                            id: 'S_WED',
+                            dayShort: 'Thứ 4',
+                            dateLabel: 'Thứ 4 • Block 1 (Accumulation)',
+                            title: 'GLUTE FOCUS & CORE',
+                            focus: 'Căng cơ học đỉnh & Mông trên • 2 RIR',
+                            cardio: 'Giãn cơ gập hông 10 phút',
+                            cardioDone: false,
+                            exercises: [
+                                { id: 'EX11', name: 'HIP THRUST', target: 'GLUTE', sets: 4, reps: 6, plusSet: true, load: 130, unit: 'kg', rest: 90, note: 'Mức tạ nặng kiểm soát form chuẩn', traineeNote: '', addedByMi: false, logs: buildLogs(4, 130, 6, 0) },
+                                { id: 'EX12', name: 'HIP EXTENSION', target: 'GLUTE', sets: 3, reps: 10, plusSet: true, load: 35, unit: 'kg', rest: 60, note: 'Cuộn nhẹ lưng trên để cô lập mông', traineeNote: '', addedByMi: false, logs: buildLogs(3, 35, 10, 0) },
+                                { id: 'EX13', name: 'ADDUCTOR MACHINE', target: 'GLUTE', sets: 3, reps: 10, plusSet: false, load: 30, unit: 'kg', rest: 60, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 30, 10, 0) },
+                                { id: 'EX14', name: 'CABLE KICKBACK', target: 'UPPER GLUTE', sets: 2, reps: 15, plusSet: true, load: 24, unit: 'kg', rest: 60, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(2, 24, 15, 0) },
+                                { id: 'EX15', name: 'LEG RAISES', target: 'ABS & HIP FLEXOR', sets: 3, reps: 15, plusSet: false, load: 0, unit: 'BW', rest: 60, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 0, 15, 0) }
+                            ]
+                        },
+                        {
+                            id: 'S_THU',
+                            dayShort: 'Thứ 5',
+                            dateLabel: 'Thứ 5 • Block 1 (Accumulation)',
+                            title: 'UPPER B — Back Thickness & Core',
+                            focus: 'Độ dày lưng giữa & Bụng • 2–3 RIR',
+                            cardio: 'Đi bộ thư giãn 15 phút',
+                            cardioDone: false,
+                            exercises: [
+                                { id: 'EX16', name: 'INCLINE DB PRESS', target: 'CHEST & SHOULDER', sets: 3, reps: 10, plusSet: true, load: 8, unit: 'kg', rest: 60, note: '8kg mỗi bên tay', traineeNote: '', addedByMi: false, logs: buildLogs(3, 8, 10, 0) },
+                                { id: 'EX17', name: 'DB BENCH OVER ROW', target: 'MID BACK & TRAPS', sets: 3, reps: 8, plusSet: true, load: 15, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 15, 8, 0) },
+                                { id: 'EX18', name: 'T BAR ROW', target: 'MID BACK & TRAPS', sets: 3, reps: 10, plusSet: true, load: 12.5, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 12.5, 10, 0) },
+                                { id: 'EX19', name: 'REAR DELT FLYES', target: 'REAR DELT', sets: 3, reps: 15, plusSet: true, load: 6, unit: 'kg', rest: 60, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(3, 6, 15, 0) },
+                                { id: 'EX20', name: 'DRAGON FLAG', target: 'ABS & HIP FLEXOR', sets: 3, reps: 6, plusSet: false, load: 0, unit: 'BW', rest: 60, note: 'Hạ chậm kiểm soát cơ lõi', traineeNote: '', addedByMi: false, logs: buildLogs(3, 0, 6, 0) }
+                            ]
+                        },
+                        {
+                            id: 'S_FRI',
+                            dayShort: 'Thứ 6',
+                            dateLabel: 'Thứ 6 • Block 1 (Accumulation)',
+                            title: 'HYPERTROPHY LOWER',
+                            focus: 'Giãn sâu đùi sau & Mông • 2 RIR',
+                            cardio: 'Foam roll & Giãn cơ toàn thân',
+                            cardioDone: false,
+                            exercises: [
+                                { id: 'EX21', name: 'LEG PRESS', target: 'QUADS', sets: 3, reps: 10, plusSet: true, load: 130, unit: 'kg', rest: 90, note: 'Đặt chân cao trên bàn đạp để ưu tiên mông & đùi sau', traineeNote: '', addedByMi: false, logs: buildLogs(3, 130, 10, 0) },
+                                { id: 'EX22', name: 'RDL', target: 'GLUTE & HAMS', sets: 4, reps: 10, plusSet: true, load: 60, unit: 'kg', rest: 90, note: 'Đẩy hông ra sau tối đa, giữ lưng thẳng', traineeNote: '', addedByMi: false, logs: buildLogs(4, 60, 10, 0) },
+                                { id: 'EX23', name: 'PULLUPS W MACHINE', target: 'LAT', sets: 2, reps: 10, plusSet: true, load: 69, unit: 'kg trợ lực', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(2, 69, 10, 0) },
+                                { id: 'EX24', name: 'ELEVATED LUNGES', target: 'GLUTE', sets: 2, reps: 10, plusSet: true, load: 15, unit: 'kg', rest: 90, note: '', traineeNote: '', addedByMi: false, logs: buildLogs(2, 15, 10, 0) }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        // Load state from localStorage
+        let appState = JSON.parse(localStorage.getItem('miden_workout_state_v2')) || DEFAULT_STATE;
+        let syncConfig = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {
+            webAppUrl: '',
+            autoSync: true,
+            lastSyncedAt: null
+        };
+
+        let activeLoggerExerciseId = null;
+        let tempSetLogs = [];
+        let timerInterval = null;
+        let timerRemainingSec = 0;
+
+        function saveState() {
+            localStorage.setItem('miden_workout_state_v2', JSON.stringify(appState));
+        }
+
+        function saveSyncConfigStorage() {
+            localStorage.setItem('miden_sheet_sync_v1', JSON.stringify(syncConfig));
+            updateSyncStatusUI();
+        }
+
+        function updateSyncStatusUI() {
+            const dot = document.getElementById('syncStatusDot');
+            const summary = document.getElementById('coachSyncSummary');
+            const lastInfo = document.getElementById('lastSyncInfo');
+            if (syncConfig.webAppUrl) {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                const timeStr = syncConfig.lastSyncedAt ? `Đồng bộ lúc ${syncConfig.lastSyncedAt}` : 'Đã gắn URL Web App';
+                if (summary) summary.textContent = `Đã kết nối Google Sheets • ${timeStr}`;
+                if (lastInfo) lastInfo.textContent = `Lần đồng bộ gần nhất: ${syncConfig.lastSyncedAt || 'Sẵn sàng'}`;
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+                if (summary) summary.textContent = 'Chưa cấu hình URL Web App • Đang lưu cục bộ trên máy.';
+                if (lastInfo) lastInfo.textContent = 'Lần đồng bộ gần nhất: Chưa cấu hình URL';
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-800 text-white border-emerald-600',
+                purple: 'bg-brand-purpleDark text-white border-brand-purple',
+                info: 'bg-earth-800 text-cream-50 border-earth-600'
+            };
+            toast.className = `${colors[type] || colors.info} border px-4 py-3 rounded-2xl shadow-lg text-xs font-bold mb-2 text-center transition-all duration-300`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function getCurrentWeek() {
+            return appState.weeks.find(w => w.id === appState.selectedWeekId) || appState.weeks[0];
+        }
+
+        function getCurrentSession() {
+            const week = getCurrentWeek();
+            if (appState.selectedDayIndex >= week.sessions.length) {
+                appState.selectedDayIndex = 0;
+            }
+            return week.sessions[appState.selectedDayIndex];
+        }
+
+        function getPercent1RM(rpe, reps) {
+            const key = String(parseFloat(rpe));
+            const row = RPE_MATRIX[key];
+            if (!row) return 0.80;
+            const idx = Math.max(0, Math.min(11, parseInt(reps, 10) - 1));
+            return row[idx] || 0.80;
+        }
+
+        function roundTo2_5(val) {
+            return Math.round(val / 2.5) * 2.5;
+        }
+
+        function detectMainLiftKey(name) {
+            const upper = (name || '').toUpperCase();
+            if (upper.includes('DEADLIFT') && !upper.includes('RDL')) return 'DEADLIFT';
+            if (upper.includes('HIP THRUST')) return 'HIP THRUST';
+            if (upper.includes('SQUAT') && !upper.includes('SPLIT')) return 'SQUAT';
+            if (upper.includes('BENCH PRESS')) return 'BENCH PRESS';
+            return null;
+        }
+
+        // =====================================================================
+        // NAVIGATION & RENDERING
+        // =====================================================================
+        function switchTab(tabName) {
+            appState.activeTab = tabName;
+            saveState();
+
+            document.getElementById('viewTrainee').classList.toggle('hidden', tabName !== 'TRAINEE');
+            document.getElementById('viewCoach').classList.toggle('hidden', tabName !== 'COACH');
+            document.getElementById('viewAnalytics').classList.toggle('hidden', tabName !== 'ANALYTICS');
+
+            const navIds = { TRAINEE: 'navTrainee', COACH: 'navCoach', ANALYTICS: 'navAnalytics' };
+            Object.keys(navIds).forEach(k => {
+                const el = document.getElementById(navIds[k]);
+                if (k === tabName) {
+                    el.className = 'flex flex-col items-center justify-center py-1.5 rounded-2xl text-brand-purpleDark bg-brand-purpleLight/60 font-bold transition';
+                } else {
+                    el.className = 'flex flex-col items-center justify-center py-1.5 rounded-2xl text-earth-500 hover:text-earth-800 font-semibold transition';
+                }
+            });
+
+            renderAll();
+        }
+
+        function renderAll() {
+            const week = getCurrentWeek();
+            document.getElementById('headerSubtitle').textContent = week.label;
+
+            // Populate week selector
+            const weekSel = document.getElementById('weekSelector');
+            weekSel.innerHTML = appState.weeks.map(w => `<option value="${w.id}" ${w.id === week.id ? 'selected' : ''}>${w.label}</option>`).join('');
+
+            renderTraineeView();
+            renderCoachView();
+            renderAnalyticsView();
+            lucide.createIcons();
+        }
+
+        function selectWeek(weekId) {
+            appState.selectedWeekId = weekId;
+            appState.selectedDayIndex = 0;
+            saveState();
+            renderAll();
+        }
+
+        function selectDay(idx) {
+            appState.selectedDayIndex = idx;
+            saveState();
+            renderAll();
+        }
+
+        function renderTraineeView() {
+            const week = getCurrentWeek();
+            const session = getCurrentSession();
+
+            // Render Day Pills
+            const pillsHtml = week.sessions.map((s, idx) => {
+                const isActive = idx === appState.selectedDayIndex;
+                const completedCount = s.exercises.filter(ex => ex.logs.every(l => l.done)).length;
+                const allDone = s.exercises.length > 0 && completedCount === s.exercises.length;
+                return `
+                    <button onclick="selectDay(${idx})" class="shrink-0 px-3.5 py-2 rounded-2xl text-xs font-bold transition flex items-center gap-1.5 border ${isActive ? 'bg-earth-600 text-cream-50 border-earth-700 shadow-xs' : 'bg-cream-200/70 text-earth-700 border-cream-300 hover:bg-cream-200'}">
+                        <span>${s.dayShort}</span>
+                        ${allDone ? '<span class="w-2 h-2 rounded-full bg-emerald-400"></span>' : ''}
+                    </button>
+                `;
+            }).join('');
+            document.getElementById('dayPillsContainer').innerHTML = pillsHtml;
+
+            // Session Header
+            document.getElementById('activeSessionDate').textContent = session.dateLabel;
+            document.getElementById('activeSessionTitle').textContent = session.title;
+            document.getElementById('activeSessionFocus').textContent = session.focus;
+
+            const doneExercises = session.exercises.filter(ex => ex.logs.every(l => l.done)).length;
+            const totalExercises = session.exercises.length;
+            const pct = totalExercises > 0 ? Math.round((doneExercises / totalExercises) * 100) : 0;
+            document.getElementById('sessionProgressText').textContent = `${doneExercises}/${totalExercises} bài`;
+            document.getElementById('sessionProgressBar').style.width = `${pct}%`;
+
+            // Render Exercise Cards
+            const listHtml = session.exercises.map((ex, index) => {
+                const doneSets = ex.logs.filter(l => l.done).length;
+                const isAllDone = doneSets === ex.sets && ex.sets > 0;
+                const schemeStr = `${ex.sets}x${ex.reps}${ex.plusSet ? '+' : ''}`;
+                const loadStr = ex.unit === 'BW' ? 'BW' : `${ex.load} ${ex.unit}`;
+
+                return `
+                    <div onclick="openSetLoggerModal('${ex.id}')" class="cursor-pointer bg-cream-100 hover:bg-white rounded-3xl p-4 border ${isAllDone ? 'border-emerald-500/70 bg-emerald-50/30' : 'border-cream-300'} shadow-xs transition active:scale-[0.99]">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="space-y-1">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="num-mono text-[11px] font-bold text-earth-500">#${index + 1}</span>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-cream-200 text-earth-700">${ex.target}</span>
+                                    ${ex.plusSet ? '<span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-brand-purpleLight text-brand-purpleDark">PLUS SET (+)</span>' : ''}
+                                    ${ex.addedByMi ? '<span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300">BÉ MI THÊM</span>' : ''}
+                                </div>
+                                <h3 class="text-base font-extrabold text-earth-800 ${isAllDone ? 'line-through opacity-70' : ''}">${ex.name}</h3>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <div class="num-mono text-sm font-extrabold text-brand-purpleDark">${schemeStr}</div>
+                                <div class="num-mono text-xs font-bold text-earth-700 mt-0.5">@ ${loadStr}</div>
+                            </div>
+                        </div>
+
+                        ${ex.note ? `
+                        <div class="mt-2.5 text-xs text-earth-700 bg-cream-200/80 rounded-xl px-3 py-2 flex items-center gap-1.5">
+                            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-brand-purple shrink-0"></i>
+                            <span>${ex.note}</span>
+                        </div>` : ''}
+
+                        ${ex.traineeNote ? `
+                        <div class="mt-1.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5">
+                            <b>Bé Mi note:</b> ${ex.traineeNote}
+                        </div>` : ''}
+
+                        <div class="mt-3 pt-2.5 border-t border-cream-300/70 flex items-center justify-between text-xs">
+                            <div class="flex items-center gap-1.5">
+                                <span class="num-mono font-bold ${isAllDone ? 'text-emerald-700' : 'text-earth-600'}">
+                                    ${isAllDone ? '✓ Đã xong' : `${doneSets}/${ex.sets} sets`}
+                                </span>
+                                <span class="text-earth-400">•</span>
+                                <span class="num-mono text-earth-500">Nghỉ ${ex.rest}s</span>
+                            </div>
+                            <span class="font-bold text-brand-purpleDark inline-flex items-center gap-1">
+                                <span>Nhập set</span>
+                                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                            </span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            document.getElementById('exerciseListContainer').innerHTML = listHtml;
+
+            // Cardio Card
+            document.getElementById('cardioText').textContent = session.cardio || 'Giãn cơ nhẹ 10 phút';
+            const btnCardio = document.getElementById('btnCardioDone');
+            if (session.cardioDone) {
+                btnCardio.textContent = '✓ Đã xong';
+                btnCardio.className = 'px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-bold transition';
+            } else {
+                btnCardio.textContent = 'Hoàn thành';
+                btnCardio.className = 'px-3 py-1.5 rounded-xl border border-earth-500/40 text-xs font-bold text-earth-700 hover:bg-cream-200 transition';
+            }
+        }
+
+        function toggleCardioDone() {
+            const session = getCurrentSession();
+            session.cardioDone = !session.cardioDone;
+            saveState();
+            renderTraineeView();
+            if (session.cardioDone) showToast('🎉 Tuyệt vời! Đã hoàn thành Cardio cuối buổi!', 'success');
+        }
+
+        // =====================================================================
+        // SET LOGGER MODAL LOGIC
+        // =====================================================================
+        function openSetLoggerModal(exId) {
+            const session = getCurrentSession();
+            const ex = session.exercises.find(item => item.id === exId);
+            if (!ex) return;
+
+            activeLoggerExerciseId = ex.id;
+            tempSetLogs = JSON.parse(JSON.stringify(ex.logs));
+
+            document.getElementById('modalExTarget').textContent = ex.target;
+            document.getElementById('modalExScheme').textContent = `${ex.sets}x${ex.reps}${ex.plusSet ? '+' : ''} @ ${ex.unit === 'BW' ? 'BW' : ex.load + ' ' + ex.unit}`;
+            document.getElementById('modalExName').textContent = ex.name;
+            document.getElementById('modalRestBtnText').textContent = `Nghỉ ${ex.rest}s`;
+            document.getElementById('modalTraineeNote').value = ex.traineeNote || '';
+
+            const noteBox = document.getElementById('modalCoachNoteBox');
+            if (ex.note) {
+                noteBox.classList.remove('hidden');
+                document.getElementById('modalCoachNoteText').textContent = ex.note;
+            } else {
+                noteBox.classList.add('hidden');
+            }
+
+            renderLoggerSets(ex);
+            updateLoggerEst1rm(ex);
+            document.getElementById('setLoggerModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function renderLoggerSets(ex) {
+            const container = document.getElementById('modalSetsContainer');
+            container.innerHTML = tempSetLogs.map((s, idx) => {
+                const isLastPlus = ex.plusSet && idx === tempSetLogs.length - 1;
+                return `
+                    <div class="p-3 rounded-2xl border ${s.done ? 'bg-emerald-50/70 border-emerald-400' : 'bg-white border-cream-300'} space-y-2">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <span class="num-mono text-xs font-extrabold px-2 py-0.5 rounded-lg bg-earth-600 text-cream-50">SET ${s.set}</span>
+                                ${isLastPlus ? '<span class="text-[10px] font-extrabold text-brand-purpleDark bg-brand-purpleLight px-2 py-0.5 rounded-md">PLUS SET (+) HẾT SỨC</span>' : ''}
+                            </div>
+                            <button onclick="toggleTempSetDone(${idx})" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition flex items-center gap-1 ${s.done ? 'bg-emerald-600 text-white' : 'bg-cream-200 text-earth-700 hover:bg-brand-purple hover:text-white'}">
+                                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                <span>${s.done ? 'Đã xong' : 'Xong set'}</span>
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2 pt-1">
+                            <div>
+                                <label class="block text-[10px] font-bold text-earth-500 mb-0.5">Tạ (${ex.unit})</label>
+                                <div class="flex items-center bg-cream-100 rounded-xl border border-cream-300 overflow-hidden">
+                                    <button onclick="stepSetField(${idx}, 'load', -2.5)" class="px-2 py-1.5 font-mono font-bold text-earth-700 hover:bg-cream-200">-</button>
+                                    <input type="number" step="0.5" value="${s.load}" onchange="updateSetField(${idx}, 'load', this.value)" class="num-mono w-full text-center bg-transparent text-xs font-bold text-earth-800 focus:outline-none">
+                                    <button onclick="stepSetField(${idx}, 'load', 2.5)" class="px-2 py-1.5 font-mono font-bold text-earth-700 hover:bg-cream-200">+</button>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-earth-500 mb-0.5">Reps</label>
+                                <div class="flex items-center bg-cream-100 rounded-xl border border-cream-300 overflow-hidden">
+                                    <button onclick="stepSetField(${idx}, 'reps', -1)" class="px-2 py-1.5 font-mono font-bold text-earth-700 hover:bg-cream-200">-</button>
+                                    <input type="number" value="${s.reps}" onchange="updateSetField(${idx}, 'reps', this.value)" class="num-mono w-full text-center bg-transparent text-xs font-bold text-earth-800 focus:outline-none">
+                                    <button onclick="stepSetField(${idx}, 'reps', 1)" class="px-2 py-1.5 font-mono font-bold text-earth-700 hover:bg-cream-200">+</button>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-bold text-earth-500 mb-0.5">RPE</label>
+                                <select onchange="updateSetField(${idx}, 'rpe', this.value)" class="num-mono w-full bg-cream-100 border border-cream-300 rounded-xl px-2 py-1.5 text-xs font-bold text-earth-800 focus:outline-none">
+                                    ${[6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map(r => `<option value="${r}" ${parseFloat(s.rpe) === r ? 'selected' : ''}>${r}</option>`).join('')}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function stepSetField(idx, field, delta) {
+            const current = parseFloat(tempSetLogs[idx][field]) || 0;
+            const next = Math.max(0, current + delta);
+            tempSetLogs[idx][field] = next;
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === activeLoggerExerciseId);
+            renderLoggerSets(ex);
+            updateLoggerEst1rm(ex);
+        }
+
+        function updateSetField(idx, field, val) {
+            tempSetLogs[idx][field] = parseFloat(val) || 0;
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === activeLoggerExerciseId);
+            updateLoggerEst1rm(ex);
+        }
+
+        function toggleTempSetDone(idx) {
+            tempSetLogs[idx].done = !tempSetLogs[idx].done;
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === activeLoggerExerciseId);
+            renderLoggerSets(ex);
+            if (tempSetLogs[idx].done) {
+                startTimer(ex.rest || 90);
+            }
+        }
+
+        function updateLoggerEst1rm(ex) {
+            const liftKey = detectMainLiftKey(ex.name);
+            const box = document.getElementById('modalEst1rmBox');
+            if (!liftKey || !appState.anchors[liftKey]) {
+                box.classList.add('hidden');
+                return;
+            }
+            box.classList.remove('hidden');
+
+            let bestEst = 0;
+            tempSetLogs.forEach(s => {
+                if (s.load > 0 && s.reps >= 1 && s.reps <= 12) {
+                    const pct = getPercent1RM(s.rpe, s.reps);
+                    const est = s.load / pct;
+                    if (est > bestEst) bestEst = est;
+                }
+            });
+
+            const anchorVal = appState.anchors[liftKey].anchor;
+            const diff = +(bestEst - anchorVal).toFixed(1);
+            document.getElementById('modalEst1rmValue').textContent = `${bestEst.toFixed(1)} kg`;
+            const diffEl = document.getElementById('modalEst1rmDiff');
+            diffEl.textContent = `${diff >= 0 ? '+' : ''}${diff} kg vs Anchor (${anchorVal}kg)`;
+            diffEl.className = `num-mono text-[11px] font-bold ${diff >= 0 ? 'text-emerald-700' : 'text-earth-500'}`;
+        }
+
+        function startRestFromModal() {
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === activeLoggerExerciseId);
+            startTimer(ex ? ex.rest : 90);
+        }
+
+        function editCurrentExerciseFromLogger() {
+            const id = activeLoggerExerciseId;
+            closeSetLoggerModal();
+            openEditExerciseModal(id);
+        }
+
+        function saveExerciseLog() {
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === activeLoggerExerciseId);
+            if (!ex) return;
+
+            ex.logs = JSON.parse(JSON.stringify(tempSetLogs));
+            ex.traineeNote = document.getElementById('modalTraineeNote').value.trim();
+
+            // Update Est. 1RM if main lift has completed sets
+            const liftKey = detectMainLiftKey(ex.name);
+            if (liftKey && appState.anchors[liftKey]) {
+                let bestEst = 0;
+                ex.logs.forEach(s => {
+                    if (s.done && s.load > 0 && s.reps >= 1 && s.reps <= 12 && s.rpe <= 9.5) {
+                        const pct = getPercent1RM(s.rpe, s.reps);
+                        const est = +(s.load / pct).toFixed(1);
+                        if (est > bestEst) bestEst = est;
+                    }
+                });
+                if (bestEst > 0) {
+                    appState.anchors[liftKey].latest = bestEst;
+                    if (bestEst > appState.anchors[liftKey].peak) {
+                        appState.anchors[liftKey].peak = bestEst;
+                    }
+                    appState.anchors[liftKey].tests += 1;
+                }
+            }
+
+            saveState();
+            closeSetLoggerModal();
+            renderAll();
+            showToast(`✅ Đã lưu kết quả bài ${ex.name}!`, "success");
+
+            if (syncConfig.webAppUrl && syncConfig.autoSync) {
+                syncPushToSheet(true);
+            }
+        }
+
+        function closeSetLoggerModal() {
+            document.getElementById('setLoggerModal').classList.add('hidden');
+        }
+
+        // =====================================================================
+        // REST TIMER ENGINE (WITH TONE.JS BEEP)
+        // =====================================================================
+        function startTimer(seconds) {
+            stopTimer();
+            timerRemainingSec = seconds;
+            document.getElementById('floatingTimerBar').classList.remove('hidden');
+            updateTimerDisplay();
+
+            timerInterval = setInterval(() => {
+                timerRemainingSec -= 1;
+                if (timerRemainingSec <= 0) {
+                    stopTimer();
+                    playTimerBeep();
+                    showToast('⏰ Hết giờ nghỉ rồi bé Mi ơi, vào set tiếp theo nha!', 'purple');
+                } else {
+                    updateTimerDisplay();
+                }
+            }, 1000);
+        }
+
+        function adjustTimer(delta) {
+            timerRemainingSec = Math.max(5, timerRemainingSec + delta);
+            updateTimerDisplay();
+        }
+
+        function stopTimer() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            document.getElementById('floatingTimerBar').classList.add('hidden');
+        }
+
+        function updateTimerDisplay() {
+            const mins = String(Math.floor(timerRemainingSec / 60)).padStart(2, '0');
+            const secs = String(timerRemainingSec % 60).padStart(2, '0');
+            document.getElementById('timerDisplay').textContent = `${mins}:${secs}`;
+        }
+
+        function playTimerBeep() {
+            try {
+                if (typeof Tone !== 'undefined') {
+                    const synth = new Tone.Synth().toDestination();
+                    synth.triggerAttackRelease("C5", "8n");
+                    setTimeout(() => synth.triggerAttackRelease("E5", "8n"), 180);
+                    setTimeout(() => synth.triggerAttackRelease("G5", "4n"), 360);
+                }
+            } catch (e) {
+                console.warn('Audio notification skipped', e);
+            }
+        }
+
+        // =====================================================================
+        // COACH / PROGRAM BUILDER & VOLUME ANALYTICS
+        // =====================================================================
+        function renderCoachView() {
+            const week = getCurrentWeek();
+            const session = getCurrentSession();
+            document.getElementById('coachWeekLabel').textContent = week.label;
+
+            // Compute Weekly Muscle Volume
+            let gluteSets = 0, backSets = 0, quadSets = 0, upperPushCoreSets = 0;
+            week.sessions.forEach(s => {
+                s.exercises.forEach(ex => {
+                    const t = (ex.target || '').toUpperCase();
+                    if (t.includes('GLUTE')) gluteSets += ex.sets;
+                    else if (t.includes('LAT') || t.includes('BACK')) backSets += ex.sets;
+                    else if (t.includes('QUAD')) quadSets += ex.sets;
+                    else upperPushCoreSets += ex.sets;
+                });
+            });
+
+            const gluteOver = gluteSets > 30;
+            document.getElementById('volumeStatsGrid').innerHTML = `
+                <div class="bg-cream-100 rounded-xl p-2.5 border ${gluteOver ? 'border-amber-400' : 'border-cream-300'}">
+                    <div class="text-[10px] font-bold text-earth-500 uppercase">Mông (Glutes)</div>
+                    <div class="num-mono text-base font-extrabold ${gluteOver ? 'text-amber-700' : 'text-brand-purpleDark'}">${gluteSets} / ${week.targetGluteSets} sets</div>
+                </div>
+                <div class="bg-cream-100 rounded-xl p-2.5 border border-cream-300">
+                    <div class="text-[10px] font-bold text-earth-500 uppercase">Lưng & Xô (Back)</div>
+                    <div class="num-mono text-base font-extrabold text-earth-800">${backSets} / ${week.targetBackSets} sets</div>
+                </div>
+                <div class="bg-cream-100 rounded-xl p-2.5 border border-cream-300">
+                    <div class="text-[10px] font-bold text-earth-500 uppercase">Đùi trước (Quads)</div>
+                    <div class="num-mono text-base font-extrabold text-earth-800">${quadSets} sets</div>
+                </div>
+                <div class="bg-cream-100 rounded-xl p-2.5 border border-cream-300">
+                    <div class="text-[10px] font-bold text-earth-500 uppercase">Ngực / Vai / Bụng</div>
+                    <div class="num-mono text-base font-extrabold text-earth-800">${upperPushCoreSets} sets</div>
+                </div>
+            `;
+
+            // Day Pills in Coach View
+            document.getElementById('coachDayPills').innerHTML = week.sessions.map((s, idx) => `
+                <button onclick="selectDay(${idx})" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition ${idx === appState.selectedDayIndex ? 'bg-earth-600 text-cream-50' : 'bg-cream-200 text-earth-700'}">
+                    ${s.dayShort}
+                </button>
+            `).join('');
+
+            document.getElementById('coachEditingSessionTitle').textContent = session.title;
+            document.getElementById('coachExerciseList').innerHTML = session.exercises.map((ex, i) => `
+                <div onclick="openEditExerciseModal('${ex.id}')" class="cursor-pointer bg-cream-200/60 hover:bg-cream-200 rounded-2xl p-3 border border-cream-300 flex items-center justify-between gap-2 transition">
+                    <div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="num-mono text-xs font-bold text-earth-500">${i + 1}.</span>
+                            <span class="text-sm font-extrabold text-earth-800">${ex.name}</span>
+                            ${ex.addedByMi ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Bé Mi thêm</span>' : ''}
+                        </div>
+                        <div class="text-[11px] text-earth-600 mt-0.5">${ex.target} • Nghỉ ${ex.rest}s ${ex.note ? '• ' + ex.note : ''}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <div class="num-mono text-xs font-extrabold text-brand-purpleDark">${ex.sets}x${ex.reps}${ex.plusSet ? '+' : ''}</div>
+                        <div class="num-mono text-xs font-bold text-earth-700">${ex.unit === 'BW' ? 'BW' : ex.load + ' ' + ex.unit}</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function cloneCurrentWeek() {
+            const current = getCurrentWeek();
+            const nextNum = appState.weeks.length + 1;
+            const cloned = JSON.parse(JSON.stringify(current));
+            cloned.id = 'W_' + Date.now();
+            cloned.label = `Block 1 • Tuần ${nextNum + 1} (+Overload)`;
+            cloned.targetGluteSets = Math.min(34, current.targetGluteSets + 2);
+            cloned.targetBackSets = Math.min(26, current.targetBackSets + 2);
+
+            cloned.sessions.forEach(s => {
+                s.id = 'S_' + Math.random().toString(36).slice(2, 7);
+                s.cardioDone = false;
+                s.exercises.forEach(ex => {
+                    ex.id = 'EX_' + Math.random().toString(36).slice(2, 7);
+                    ex.traineeNote = '';
+                    if (ex.unit === 'kg' && ex.load > 0) {
+                        ex.load = +(ex.load + 2.5).toFixed(1);
+                    }
+                    ex.logs = buildLogs(ex.sets, ex.load, ex.reps, 0);
+                });
+            });
+
+            appState.weeks.push(cloned);
+            appState.selectedWeekId = cloned.id;
+            saveState();
+            renderAll();
+            showToast(`✨ Đã nhân bản sang ${cloned.label} (+2.5kg)!`, 'purple');
+        }
+
+        // =====================================================================
+        // ADD / EDIT EXERCISE MODAL LOGIC
+        // =====================================================================
+        function populateExerciseDatalist() {
+            const dl = document.getElementById('exerciseSuggestions');
+            dl.innerHTML = EXERCISE_LIBRARY.map(item => `<option value="${item.name}">${item.target}</option>`).join('');
+        }
+
+        function openAddExerciseModal(addedByMiDefault = false) {
+            document.getElementById('editorModalTitle').textContent = addedByMiDefault ? 'Bé Mi thêm bài tập / Note bổ sung' : 'Thêm bài tập vào buổi';
+            document.getElementById('editExerciseId').value = '';
+            document.getElementById('editExName').value = '';
+            document.getElementById('editExTarget').value = 'GLUTE';
+            document.getElementById('editExUnit').value = 'kg';
+            document.getElementById('editExSets').value = 3;
+            document.getElementById('editExReps').value = 10;
+            document.getElementById('editExLoad').value = 20;
+            document.getElementById('editExPlusSet').checked = true;
+            document.getElementById('editExRest').value = '90';
+            document.getElementById('editExAddedByMi').checked = addedByMiDefault;
+            document.getElementById('editExNote').value = '';
+            document.getElementById('btnDeleteExercise').classList.add('hidden');
+            document.getElementById('editorAutoRegBox').classList.add('hidden');
+
+            document.getElementById('exerciseEditorModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function openEditExerciseModal(exId) {
+            const session = getCurrentSession();
+            const ex = session.exercises.find(i => i.id === exId);
+            if (!ex) return;
+
+            document.getElementById('editorModalTitle').textContent = 'Chỉnh sửa bài tập';
+            document.getElementById('editExerciseId').value = ex.id;
+            document.getElementById('editExName').value = ex.name;
+            document.getElementById('editExTarget').value = ex.target;
+            document.getElementById('editExUnit').value = ex.unit;
+            document.getElementById('editExSets').value = ex.sets;
+            document.getElementById('editExReps').value = ex.reps;
+            document.getElementById('editExLoad').value = ex.load;
+            document.getElementById('editExPlusSet').checked = !!ex.plusSet;
+            document.getElementById('editExRest').value = String(ex.rest || 90);
+            document.getElementById('editExAddedByMi').checked = !!ex.addedByMi;
+            document.getElementById('editExNote').value = ex.note || '';
+            document.getElementById('btnDeleteExercise').classList.remove('hidden');
+
+            onExerciseNameChange();
+            document.getElementById('exerciseEditorModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function onExerciseNameChange() {
+            const name = document.getElementById('editExName').value.trim();
+            const libMatch = EXERCISE_LIBRARY.find(i => i.name.toUpperCase() === name.toUpperCase());
+            if (libMatch) {
+                document.getElementById('editExTarget').value = libMatch.target;
+                document.getElementById('editExRest').value = String(libMatch.rest);
+            }
+
+            const liftKey = detectMainLiftKey(name);
+            const autoBox = document.getElementById('editorAutoRegBox');
+            if (liftKey && appState.anchors[liftKey]) {
+                autoBox.classList.remove('hidden');
+                document.getElementById('editorAnchorBadge').textContent = `Anchor 1RM: ${appState.anchors[liftKey].anchor} kg`;
+            } else {
+                autoBox.classList.add('hidden');
+            }
+        }
+
+        function autoComputeLoadFromRpe() {
+            const name = document.getElementById('editExName').value.trim();
+            const liftKey = detectMainLiftKey(name);
+            const rpeVal = document.getElementById('editExTargetRpe').value;
+            const repsVal = parseInt(document.getElementById('editExReps').value, 10) || 1;
+            const hint = document.getElementById('editorComputedHint');
+
+            if (!liftKey || !rpeVal || !appState.anchors[liftKey]) {
+                hint.textContent = '';
+                return;
+            }
+            const pct = getPercent1RM(rpeVal, repsVal);
+            const rawLoad = appState.anchors[liftKey].anchor * pct;
+            const rounded = roundTo2_5(rawLoad);
+            document.getElementById('editExLoad').value = rounded;
+            hint.textContent = `${Math.round(pct * 100)}% → ${rounded} kg`;
+        }
+
+        function saveExerciseFromEditor() {
+            const name = document.getElementById('editExName').value.trim().toUpperCase();
+            if (!name) {
+                showToast('⚠️ Bạn hãy nhập tên bài tập trước nhé!', 'info');
+                return;
+            }
+
+            const existingId = document.getElementById('editExerciseId').value;
+            const target = document.getElementById('editExTarget').value;
+            const unit = document.getElementById('editExUnit').value;
+            const sets = Math.max(1, parseInt(document.getElementById('editExSets').value, 10) || 3);
+            const reps = Math.max(1, parseInt(document.getElementById('editExReps').value, 10) || 10);
+            const load = unit === 'BW' ? 0 : (parseFloat(document.getElementById('editExLoad').value) || 0);
+            const plusSet = document.getElementById('editExPlusSet').checked;
+            const rest = parseInt(document.getElementById('editExRest').value, 10) || 90;
+            const addedByMi = document.getElementById('editExAddedByMi').checked;
+            const note = document.getElementById('editExNote').value.trim();
+
+            const session = getCurrentSession();
+            if (existingId) {
+                const ex = session.exercises.find(i => i.id === existingId);
+                if (ex) {
+                    ex.name = name;
+                    ex.target = target;
+                    ex.unit = unit;
+                    ex.sets = sets;
+                    ex.reps = reps;
+                    ex.load = load;
+                    ex.plusSet = plusSet;
+                    ex.rest = rest;
+                    ex.addedByMi = addedByMi;
+                    ex.note = note;
+                    ex.logs = buildLogs(sets, load, reps, 0);
+                }
+            } else {
+                session.exercises.push({
+                    id: 'EX_' + Date.now(),
+                    name,
+                    target,
+                    sets,
+                    reps,
+                    plusSet,
+                    load,
+                    unit,
+                    rest,
+                    note,
+                    traineeNote: '',
+                    addedByMi,
+                    logs: buildLogs(sets, load, reps, 0)
+                });
+            }
+
+            saveState();
+            closeExerciseEditorModal();
+            renderAll();
+            showToast(`✅ Đã lưu bài ${name} vào buổi tập!`, 'success');
+        }
+
+        function deleteEditingExercise() {
+            const existingId = document.getElementById('editExerciseId').value;
+            if (!existingId) return;
+            const session = getCurrentSession();
+            session.exercises = session.exercises.filter(i => i.id !== existingId);
+            saveState();
+            closeExerciseEditorModal();
+            renderAll();
+            showToast('🗑️ Đã xóa bài tập khỏi buổi.', 'info');
+        }
+
+        function closeExerciseEditorModal() {
+            document.getElementById('exerciseEditorModal').classList.add('hidden');
+        }
+
+        // =====================================================================
+        // ANALYTICS, ANCHOR 1RM & 12-WEEK ROADMAP
+        // =====================================================================
+        function renderAnalyticsView() {
+            const container = document.getElementById('anchorCardsContainer');
+            container.innerHTML = Object.keys(appState.anchors).map(lift => {
+                const item = appState.anchors[lift];
+                const diff = +(item.latest - item.anchor).toFixed(1);
+                const canUpgrade = item.latest > item.anchor && item.tests >= 2;
+                return `
+                    <div class="bg-cream-200/70 rounded-2xl p-3.5 border border-cream-300 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-extrabold text-earth-800">${lift}</span>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cream-100 text-earth-600">${item.tests} lần đo</span>
+                        </div>
+                        <div class="flex items-baseline justify-between">
+                            <div>
+                                <div class="text-[10px] text-earth-500 font-bold uppercase">Anchor 1RM</div>
+                                <div class="num-mono text-xl font-extrabold text-earth-800">${item.anchor} kg</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-[10px] text-brand-purpleDark font-bold uppercase">Est. 1RM gần nhất</div>
+                                <div class="num-mono text-lg font-extrabold text-brand-purpleDark">${item.latest} kg</div>
+                            </div>
+                        </div>
+                        ${canUpgrade ? `
+                            <button onclick="upgradeAnchor('${lift}')" class="w-full py-1.5 rounded-xl bg-brand-purple text-white text-xs font-bold hover:bg-brand-purpleDark transition">
+                                Nâng Anchor lên ${item.latest} kg (+${diff}kg)
+                            </button>
+                        ` : `
+                            <div class="text-[11px] text-earth-500">Đỉnh cao nhất: <span class="num-mono font-bold text-earth-700">${item.peak} kg</span></div>
+                        `}
+                    </div>
+                `;
+            }).join('');
+
+            document.getElementById('roadmapListContainer').innerHTML = ROADMAP_12_WEEKS.map(r => `
+                <div class="p-3 rounded-2xl border ${r.status === 'Đang tập' ? 'bg-brand-purpleLight/35 border-brand-purple' : 'bg-cream-200/50 border-cream-300'} flex items-center justify-between gap-2">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-extrabold text-earth-800">${r.week}</span>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${r.status === 'Đang tập' ? 'bg-brand-purple text-white' : r.status === 'Đã tập' ? 'bg-emerald-700 text-white' : 'bg-cream-300 text-earth-700'}">${r.status}</span>
+                        </div>
+                        <div class="text-xs font-bold text-earth-700 mt-1">${r.meso} — ${r.focus}</div>
+                        <div class="text-[11px] text-earth-500 mt-0.5">Dải rep: ${r.reps} • ${r.rir}</div>
+                    </div>
+                    <div class="text-right shrink-0 num-mono text-xs">
+                        <div class="font-bold text-brand-purpleDark">Mông: ${r.glute}s</div>
+                        <div class="font-semibold text-earth-600">Lưng: ${r.back}s</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function upgradeAnchor(lift) {
+            const item = appState.anchors[lift];
+            if (!item) return;
+            item.anchor = item.latest;
+            saveState();
+            renderAnalyticsView();
+            showToast(`🚀 Đã cập nhật Anchor 1RM của ${lift} lên ${item.anchor} kg!`, 'purple');
+        }
+
+        function openRpeCalculatorModal() {
+            runRpeCalc();
+            document.getElementById('rpeCalcModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeRpeCalculatorModal() {
+            document.getElementById('rpeCalcModal').classList.add('hidden');
+        }
+
+        function runRpeCalc() {
+            const load = parseFloat(document.getElementById('calcLoad').value) || 0;
+            const reps = parseInt(document.getElementById('calcReps').value, 10) || 1;
+            const rpe = document.getElementById('calcRpe').value;
+            const pct = getPercent1RM(rpe, reps);
+            const est1rm = pct > 0 ? (load / pct).toFixed(1) : '0.0';
+            document.getElementById('calcPctOut').textContent = `${(pct * 100).toFixed(1)}%`;
+            document.getElementById('calc1rmOut').textContent = `${est1rm} kg`;
+        }
+
+        function exportSessionToClipboard() {
+            const session = getCurrentSession();
+            const lines = [`Buổi tập: ${session.title} (${session.dateLabel})`];
+            session.exercises.forEach((ex, i) => {
+                lines.push(`${i + 1}. ${ex.name} | ${ex.sets}x${ex.reps}${ex.plusSet ? '+' : ''} | ${ex.unit === 'BW' ? 'BW' : ex.load + ' ' + ex.unit} | Nghỉ ${ex.rest}s`);
+            });
+            const text = lines.join('\n');
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(text);
+                showToast('📋 Đã sao chép lịch buổi tập vào bộ nhớ tạm!', 'success');
+            }
+        }
+
+        // =====================================================================
+        // GOOGLE SHEETS 2-WAY SYNC ENGINE (APPS SCRIPT BRIDGE)
+        // =====================================================================
+        function openSheetSyncModal() {
+            document.getElementById('sheetWebAppUrl').value = syncConfig.webAppUrl || '';
+            document.getElementById('autoSyncToggle').checked = syncConfig.autoSync !== false;
+            updateSyncStatusUI();
+            document.getElementById('sheetSyncModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeSheetSyncModal() {
+            document.getElementById('sheetSyncModal').classList.add('hidden');
+        }
+
+        function saveSheetSyncConfig() {
+            syncConfig.webAppUrl = document.getElementById('sheetWebAppUrl').value.trim();
+            syncConfig.autoSync = document.getElementById('autoSyncToggle').checked;
+            saveSyncConfigStorage();
+            closeSheetSyncModal();
+            showToast(syncConfig.webAppUrl ? "✅ Đã lưu liên kết Google Sheets!" : "ℹ️ Đã tắt đồng bộ đám mây", "success");
+        }
+
+        async function syncPushToSheet(isSilent = false) {
+            if (!syncConfig.webAppUrl) {
+                if (!isSilent) showToast("⚠️ Bạn hãy dán URL Google Apps Script trước nhé!", "info");
+                return;
+            }
+            const btn = document.getElementById('btnPushSheet');
+            if (btn) btn.disabled = true;
+            if (!isSilent) showToast("⏳ Đang đẩy dữ liệu lên Google Sheets...");
+
+            try {
+                const flatLogs = [];
+                appState.weeks.forEach(w => {
+                    w.sessions.forEach(s => {
+                        s.exercises.forEach(ex => {
+                            ex.logs.forEach(l => {
+                                if (l.done) {
+                                    flatLogs.push({
+                                        week: w.label,
+                                        day: s.dayShort,
+                                        sessionTitle: s.title,
+                                        exercise: ex.name,
+                                        target: ex.target,
+                                        set: l.set,
+                                        load: l.load,
+                                        unit: ex.unit,
+                                        reps: l.reps,
+                                        rpe: l.rpe,
+                                        addedByMi: ex.addedByMi ? 'Bé Mi thêm' : 'Giáo án',
+                                        note: ex.traineeNote || ex.note || ''
+                                    });
+                                }
+                            });
+                        });
+                    });
+                });
+
+                const payload = {
+                    action: 'SYNC_PUSH',
+                    timestamp: new Date().toISOString(),
+                    appState: appState,
+                    flatLogs: flatLogs
+                };
+
+                const res = await fetch(syncConfig.webAppUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await res.json();
+
+                if (result.status === 'ok') {
+                    syncConfig.lastSyncedAt = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                    saveSyncConfigStorage();
+                    showToast(`☁️ Đã đồng bộ lên Google Sheets (${flatLogs.length} set hoàn thành)!`, "success");
+                } else {
+                    throw new Error(result.message || 'Lỗi phản hồi từ Script');
+                }
+            } catch (err) {
+                console.error(err);
+                showToast("❌ Lỗi đẩy dữ liệu: Kiểm tra lại quyền truy cập Web App (Anyone)", "info");
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function syncPullFromSheet() {
+            if (!syncConfig.webAppUrl) {
+                showToast("⚠️ Bạn hãy dán URL Google Apps Script trước nhé!", "info");
+                return;
+            }
+            const btn = document.getElementById('btnPullSheet');
+            if (btn) btn.disabled = true;
+            showToast("⏳ Đang tải lịch tập mới nhất từ Google Sheets...");
+
+            try {
+                const res = await fetch(`${syncConfig.webAppUrl}?action=SYNC_PULL`);
+                const result = await res.json();
+
+                if (result.status === 'ok' && result.appState) {
+                    appState = result.appState;
+                    saveState();
+                    syncConfig.lastSyncedAt = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                    saveSyncConfigStorage();
+                    renderAll();
+                    closeSheetSyncModal();
+                    showToast("📥 Đã cập nhật giáo án mới nhất từ Google Sheets!", "purple");
+                } else {
+                    showToast("ℹ️ Sheet chưa có dữ liệu mới, giữ nguyên lịch hiện tại.", "info");
+                }
+            } catch (err) {
+                console.error(err);
+                showToast("❌ Không thể tải từ Sheet. Hãy kiểm tra lại URL Web App.", "info");
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        window.onload = function () {
+            populateExerciseDatalist();
+            updateSyncStatusUI();
+            switchTab(appState.activeTab || 'TRAINEE');
+        };
+    </script>
+</body>
+</html>
