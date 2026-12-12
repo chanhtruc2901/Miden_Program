@@ -554,6 +554,11 @@
                     </button>
                 </div>
 
+                <button onclick="syncForceMacroSheet()" id="btnForceMacroSheet" class="w-full py-2.5 px-3 rounded-2xl bg-brand-purpleLight/50 hover:bg-brand-purpleLight border border-brand-purple/50 text-brand-purpleDark text-xs font-extrabold flex items-center justify-center gap-1.5 transition">
+                    <i data-lucide="scan-search" class="w-4 h-4"></i>
+                    <span>Quét thông minh từ tab "Macro 3 2026"</span>
+                </button>
+
                 <div id="lastSyncInfo" class="text-[11px] text-center text-earth-500 font-mono">
                     Lần đồng bộ gần nhất: Chưa đồng bộ
                 </div>
@@ -562,6 +567,38 @@
             <div class="p-4 bg-cream-200 border-t border-cream-300 flex items-center justify-end gap-2">
                 <button onclick="saveSheetSyncConfig()" class="w-full py-3 rounded-2xl bg-earth-600 hover:bg-earth-700 text-cream-50 text-xs font-extrabold transition">
                     Lưu cấu hình kết nối
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- MODAL 5: SMART SCANNER PREVIEW & FILTER MODAL                      -->
+    <!-- ================================================================== -->
+    <div id="smartScanModal" class="hidden fixed inset-0 z-50 bg-earth-800/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-cream-100 w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-cream-300 shadow-2xl overflow-hidden animate-slide-up max-h-[92vh] flex flex-col">
+            <div class="p-4 bg-cream-200 border-b border-cream-300 flex items-center justify-between">
+                <div>
+                    <div class="flex items-center gap-1.5">
+                        <i data-lucide="scan-line" class="w-4 h-4 text-brand-purpleDark"></i>
+                        <h3 class="text-base font-extrabold text-earth-800">Kết quả quét từ "Macro 3 2026"</h3>
+                    </div>
+                    <p id="scanSummaryText" class="text-[11px] text-earth-600 mt-0.5">Chỉ lọc bài tập hợp lệ có Sets x Reps & Load</p>
+                </div>
+                <button onclick="closeSmartScanModal()" class="p-2 rounded-xl bg-cream-300/70 text-earth-700">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div id="scanPreviewContainer" class="p-4 overflow-y-auto space-y-3">
+            </div>
+
+            <div class="p-4 bg-cream-200 border-t border-cream-300 flex items-center gap-2">
+                <button onclick="closeSmartScanModal()" class="flex-1 py-3 rounded-2xl bg-cream-300 hover:bg-cream-400/60 text-earth-800 text-xs font-extrabold transition">
+                    Hủy bỏ
+                </button>
+                <button onclick="confirmImportScannedWeeks()" class="flex-[2] py-3 px-4 rounded-2xl bg-brand-purple hover:bg-brand-purpleDark text-white text-xs font-extrabold shadow-md transition">
+                    Nạp các bài đã chọn vào App
                 </button>
             </div>
         </div>
@@ -799,6 +836,8 @@
         let tempSetLogs = [];
         let timerInterval = null;
         let timerRemainingSec = 0;
+        let scannedWeeksDraft = [];
+        let scannedAnchorsDraft = null;
 
         function saveState() {
             localStorage.setItem('miden_workout_state_v2', JSON.stringify(appState));
@@ -1751,6 +1790,170 @@
             } finally {
                 if (btn) btn.disabled = false;
             }
+        }
+
+        async function syncForceMacroSheet() {
+            if (!syncConfig.webAppUrl) {
+                showToast("⚠️ Chưa có URL Google Apps Script!", "info");
+                return;
+            }
+            const btn = document.getElementById('btnForceMacroSheet');
+            if (btn) btn.disabled = true;
+            showToast('⏳ Đang quét thông minh tab "Macro 3 2026"...');
+
+            try {
+                const res = await fetch(`${syncConfig.webAppUrl}?action=SYNC_PULL&source=macro_sheet`);
+                const result = await res.json();
+
+                if (result.status === 'ok' && Array.isArray(result.macroWeeks) && result.macroWeeks.length > 0) {
+                    closeSheetSyncModal();
+                    openSmartScanPreview(result.macroWeeks, result.scanStats || {}, result.scannedAnchors || null);
+                } else {
+                    const errDetail = (result.scanStats && result.scanStats.error) || result.message || 'Không tìm thấy dữ liệu bài tập hợp lệ trong tab Macro 3 2026.';
+                    showToast(`⚠️ ${errDetail}`, "info");
+                }
+            } catch (err) {
+                console.error(err);
+                showToast("❌ Lỗi kết nối khi quét tab Macro 3 2026.", "info");
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        function openSmartScanPreview(weeks, stats, anchors = null) {
+            scannedWeeksDraft = JSON.parse(JSON.stringify(weeks));
+            scannedAnchorsDraft = anchors;
+            // Mặc định tích chọn tất cả bài hợp lệ đã quét được
+            scannedWeeksDraft.forEach(w => {
+                w.sessions.forEach(s => {
+                    s.exercises.forEach(ex => {
+                        ex._selected = true;
+                    });
+                });
+            });
+
+            const skippedCount = stats.skippedNoiseRows || 0;
+            const validCount = stats.validExercises || 0;
+            const anchorNote = anchors ? ' • Kèm Anchor 1RM' : '';
+            document.getElementById('scanSummaryText').textContent = `Đã lọc ${validCount} bài chuẩn${anchorNote} • Bỏ qua ${skippedCount} dòng nhiễu`;
+
+            renderSmartScanPreview();
+            document.getElementById('smartScanModal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function renderSmartScanPreview() {
+            const container = document.getElementById('scanPreviewContainer');
+            const anchorBannerHtml = scannedAnchorsDraft ? `
+                <div class="bg-brand-purpleLight/35 border border-brand-purple/50 rounded-2xl p-3 flex items-center justify-between gap-2">
+                    <div>
+                        <div class="text-[11px] font-extrabold text-brand-purpleDark uppercase">Đồng bộ kèm Anchor 1RM (Target load MIDEN)</div>
+                        <div class="text-[11px] text-earth-700 mt-0.5">${Object.keys(scannedAnchorsDraft).map(k => `${k}: <b>${scannedAnchorsDraft[k].anchor}kg</b>`).join(' • ')}</div>
+                    </div>
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-purple text-white shrink-0">Sẵn sàng</span>
+                </div>
+            ` : '';
+
+            container.innerHTML = anchorBannerHtml + scannedWeeksDraft.map((w, wIdx) => `
+                <div class="bg-white rounded-2xl p-3 border border-cream-300 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2 border-b border-cream-200 pb-2">
+                        <div class="min-w-0">
+                            ${w.blockName ? `<span class="inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-earth-600 text-cream-50 mb-1">${w.blockName}</span>` : ''}
+                            <div class="text-xs font-extrabold text-brand-purpleDark uppercase leading-snug">${w.label}</div>
+                        </div>
+                        <span class="num-mono text-[11px] font-bold text-earth-500 shrink-0">${w.sessions.length} buổi</span>
+                    </div>
+                    ${w.sessions.map((s, sIdx) => `
+                        <div class="space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 text-[11px] font-extrabold text-earth-700 bg-cream-200/70 px-2.5 py-1.5 rounded-lg">
+                                <span>${s.title}</span>
+                                <span class="num-mono text-[10px] text-brand-purpleDark">${s.dayShort}</span>
+                            </div>
+                            <div class="text-[10px] text-earth-500 px-1 flex items-center justify-between">
+                                <span>🎯 ${s.focus}</span>
+                                <span>🏃 ${s.cardio}</span>
+                            </div>
+                            <div class="space-y-1 pl-1">
+                                ${s.exercises.map((ex, eIdx) => `
+                                    <label class="flex items-center justify-between gap-2 p-2 rounded-xl border ${ex._selected ? 'border-brand-purple/40 bg-brand-purpleLight/15' : 'border-cream-200 opacity-50'} cursor-pointer">
+                                        <div class="flex items-center gap-2 min-w-0">
+                                            <input type="checkbox" ${ex._selected ? 'checked' : ''} onchange="toggleScannedExercise(${wIdx}, ${sIdx}, ${eIdx})" class="w-4 h-4 accent-brand-purple rounded shrink-0">
+                                            <div class="min-w-0">
+                                                <div class="text-xs font-bold text-earth-800 truncate">${ex.name}</div>
+                                                <div class="text-[10px] text-earth-500 truncate">${ex.target} • Nghỉ ${ex.rest}s${ex.note ? ' • ' + ex.note : ''}</div>
+                                            </div>
+                                        </div>
+                                        <div class="num-mono text-right shrink-0">
+                                            <div class="text-xs font-extrabold text-brand-purpleDark">${ex.sets}x${ex.reps}${ex.plusSet ? '+' : ''}</div>
+                                            <div class="text-[10px] font-bold text-earth-600">@ ${ex.unit === 'BW' ? 'BW' : ex.load + ' ' + ex.unit}</div>
+                                        </div>
+                                    </label>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            `).join('');
+        }
+
+        function toggleScannedExercise(wIdx, sIdx, eIdx) {
+            const ex = scannedWeeksDraft[wIdx]?.sessions[sIdx]?.exercises[eIdx];
+            if (ex) {
+                ex._selected = !ex._selected;
+                renderSmartScanPreview();
+            }
+        }
+
+        function closeSmartScanModal() {
+            document.getElementById('smartScanModal').classList.add('hidden');
+        }
+
+        function confirmImportScannedWeeks() {
+            const cleanedWeeks = [];
+            scannedWeeksDraft.forEach(w => {
+                const cleanedSessions = [];
+                w.sessions.forEach(s => {
+                    const selectedEx = s.exercises
+                        .filter(ex => ex._selected)
+                        .map(ex => {
+                            const copy = Object.assign({}, ex);
+                            delete copy._selected;
+                            return copy;
+                        });
+                    if (selectedEx.length > 0) {
+                        cleanedSessions.push(Object.assign({}, s, { exercises: selectedEx }));
+                    }
+                });
+                if (cleanedSessions.length > 0) {
+                    cleanedWeeks.push(Object.assign({}, w, { sessions: cleanedSessions }));
+                }
+            });
+
+            if (cleanedWeeks.length === 0) {
+                showToast("⚠️ Bạn chưa tích chọn bài tập nào để nạp!", "info");
+                return;
+            }
+
+            appState.weeks = cleanedWeeks;
+            appState.selectedWeekId = cleanedWeeks[0].id;
+            appState.selectedDayIndex = 0;
+
+            if (scannedAnchorsDraft) {
+                Object.keys(scannedAnchorsDraft).forEach(lift => {
+                    if (appState.anchors[lift]) {
+                        appState.anchors[lift] = Object.assign({}, appState.anchors[lift], scannedAnchorsDraft[lift]);
+                    }
+                });
+            }
+
+            saveState();
+
+            syncConfig.lastSyncedAt = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+            saveSyncConfigStorage();
+
+            closeSmartScanModal();
+            renderAll();
+            showToast(`✅ Đã nạp ${cleanedWeeks.length} tuần đã chọn lọc vào App!`, "success");
         }
 
         window.onload = function () {
