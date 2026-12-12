@@ -789,10 +789,11 @@
         let appState = JSON.parse(localStorage.getItem('miden_workout_state_v2')) || DEFAULT_STATE;
         let savedSync = JSON.parse(localStorage.getItem('miden_sheet_sync_v1')) || {};
         let syncConfig = {
-            webAppUrl: savedSync.webAppUrl || DEFAULT_WEB_APP_URL,
+            webAppUrl: (savedSync.webAppUrl && savedSync.webAppUrl.trim() !== '') ? savedSync.webAppUrl.trim() : DEFAULT_WEB_APP_URL,
             autoSync: savedSync.autoSync !== undefined ? savedSync.autoSync : true,
             lastSyncedAt: savedSync.lastSyncedAt || null
         };
+        localStorage.setItem('miden_sheet_sync_v1', JSON.stringify(syncConfig));
 
         let activeLoggerExerciseId = null;
         let tempSetLogs = [];
