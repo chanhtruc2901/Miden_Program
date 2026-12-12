@@ -147,15 +147,15 @@
         <!-- VIEW 1: WORKOUT & SET LOGGER                                   -->
         <!-- ============================================================== -->
         <section id="viewTrainee" class="space-y-4">
-            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div class="min-w-0 flex-1">
+            <div class="bg-cream-100 rounded-3xl p-4 border border-cream-300 shadow-sm space-y-3 overflow-hidden">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 w-full">
+                    <div class="min-w-0 w-full flex-1">
                         <div class="flex items-center justify-between sm:justify-start gap-2">
                             <span class="text-[11px] font-bold uppercase tracking-wider text-earth-500">Chu kỳ hiện tại</span>
-                            <span id="sessionProgressTextMobile" class="sm:hidden num-mono text-xs font-extrabold text-brand-purpleDark bg-brand-purpleLight/60 px-2.5 py-0.5 rounded-full">0/0 bài</span>
+                            <span id="sessionProgressTextMobile" class="sm:hidden num-mono text-xs font-extrabold text-brand-purpleDark bg-brand-purpleLight/60 px-2.5 py-0.5 rounded-full shrink-0">0/0 bài</span>
                         </div>
-                        <div class="mt-1">
-                            <select id="weekSelector" onchange="selectWeek(this.value)" class="w-full bg-cream-200 border border-cream-400/70 text-earth-800 text-xs sm:text-sm font-bold rounded-xl px-3 py-2 focus:outline-none focus:border-brand-purple truncate">
+                        <div class="mt-1.5 w-full">
+                            <select id="weekSelector" onchange="selectWeek(this.value)" class="block w-full max-w-full bg-cream-200 border border-cream-400/70 text-earth-800 text-xs sm:text-sm font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-brand-purple text-ellipsis overflow-hidden whitespace-nowrap">
                             </select>
                         </div>
                     </div>
