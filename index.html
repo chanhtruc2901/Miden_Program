@@ -1732,6 +1732,16 @@
                     renderAll();
                     closeSheetSyncModal();
                     showToast("📥 Đã cập nhật giáo án mới nhất từ Google Sheets!", "purple");
+                } else if (result.status === 'ok' && Array.isArray(result.macroWeeks) && result.macroWeeks.length > 0) {
+                    appState.weeks = result.macroWeeks;
+                    appState.selectedWeekId = result.macroWeeks[0].id;
+                    appState.selectedDayIndex = 0;
+                    saveState();
+                    syncConfig.lastSyncedAt = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                    saveSyncConfigStorage();
+                    renderAll();
+                    closeSheetSyncModal();
+                    showToast("📥 Đã nạp lịch từ tab Macro 3 2026!", "purple");
                 } else {
                     showToast("ℹ️ Sheet chưa có dữ liệu mới, giữ nguyên lịch hiện tại.", "info");
                 }
