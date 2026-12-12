@@ -531,8 +531,8 @@
             <div class="p-4 overflow-y-auto space-y-4">
                 <div>
                     <label class="block text-xs font-bold text-earth-700 mb-1">Google Apps Script Web App URL</label>
-                    <input type="url" id="sheetWebAppUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs font-mono text-earth-800 focus:outline-none focus:border-brand-purple">
-                    <p class="text-[11px] text-earth-500 mt-1">Dán URL sau khi Deploy Apps Script trong file <b>Lịch tập bé Mi</b>.</p>
+                    <input type="url" id="sheetWebAppUrl" value="https://script.google.com/macros/s/AKfycbykzXtiPE0jxjnK4u5PBspD6Q0aTDtusoWdbnyegPtz3RFf45c8e-othoS3kP_FryBO/exec" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-white border border-cream-400 rounded-xl px-3 py-2.5 text-xs font-mono text-earth-800 focus:outline-none focus:border-brand-purple">
+                    <p class="text-[11px] text-earth-500 mt-1">URL Web App đã được lưu sẵn cho file <b>Lịch tập bé Mi</b>.</p>
                 </div>
 
                 <div class="flex items-center justify-between bg-cream-200/70 rounded-2xl p-3 border border-cream-300">
@@ -1626,7 +1626,7 @@
         // GOOGLE SHEETS 2-WAY SYNC ENGINE (APPS SCRIPT BRIDGE)
         // =====================================================================
         function openSheetSyncModal() {
-            document.getElementById('sheetWebAppUrl').value = syncConfig.webAppUrl || '';
+            document.getElementById('sheetWebAppUrl').value = syncConfig.webAppUrl || DEFAULT_WEB_APP_URL;
             document.getElementById('autoSyncToggle').checked = syncConfig.autoSync !== false;
             updateSyncStatusUI();
             document.getElementById('sheetSyncModal').classList.remove('hidden');
