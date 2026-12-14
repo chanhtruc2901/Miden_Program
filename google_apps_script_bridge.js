@@ -1,0 +1,872 @@
+/**
+ * Cầu nối API 2 chiều giữa Miden Workout App và Google Sheet "Lịch tập bé Mi"
+ * - Quét chuẩn xác cấu trúc 2 chiều của tab "Macro 3 - 2026" / "Macro 3 2026" (Thứ 2 -> Thứ 7, kể cả cụm 3 cột cuối bảng)
+ * - Loại bỏ hoàn toàn cột ghi chú Coach Note bị nhận nhầm làm buổi tập ảo
+ * - Chuẩn hóa nhận diện ngày tháng US (MM/DD) & VN (DD/MM) để không lệch thứ (VD: 12/11 -> Thứ 6 11/12)
+ * - Quét bảng Anchor 1RM & lịch sử Est. 1RM (Plus Set Log) từ tab "Target load (MIDEN)"
+ * - Lưu trữ trạng thái toàn bộ App (App_State_DB) và xuất nhật ký tập luyện (App_Workout_Logs)
+ *
+ * v6 — ĐA KHÁCH HÀNG (multi-client):
+ * - Tham số `client` (mã khách), `programTab` (tên tab giáo án), `targetTab` (tên tab Target load / 1RM)
+ * - Bé Mi (không gửi `client` hoặc client = 'be-mi') giữ nguyên cách lưu cũ: App_State_DB!A1 + App_Workout_Logs
+ * - Khách khác: trạng thái lưu trong tab App_Clients_DB (mỗi khách 1 dòng, JSON chia nhỏ nhiều ô để không vượt 50.000 ký tự/ô),
+ *   nhật ký tập lưu ở tab riêng "Logs - <Tên khách>"
+ * - Khách khác KHÔNG bao giờ quét nhầm tab giáo án của Bé Mi: chỉ quét khi có `programTab` / `targetTab` chỉ định rõ
+ */
+
+const BRIDGE_VERSION = 6;
+const DEFAULT_CLIENT_ID = 'be-mi';
+const CLIENTS_DB_SHEET = 'App_Clients_DB';
+const CELL_CHUNK_SIZE = 45000;
+
+function normalizeClientId(raw) {
+  const id = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  return id || DEFAULT_CLIENT_ID;
+}
+
+function jsonOutput(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const forceSheet = params.source === 'macro_sheet';
+    const clientId = normalizeClientId(params.client);
+    const isLegacy = clientId === DEFAULT_CLIENT_ID;
+    const programTab = String(params.programTab || '').trim();
+    const targetTab = String(params.targetTab || '').trim();
+
+    let parsedState = null;
+    let updatedAt = '';
+
+    if (isLegacy) {
+      const dbSheet = getOrCreateSheet(ss, 'App_State_DB');
+      const rawJson = dbSheet.getRange('A1').getValue();
+      if (!forceSheet && rawJson && typeof rawJson === 'string' && rawJson.trim() !== '') {
+        parsedState = JSON.parse(rawJson);
+      }
+      updatedAt = dbSheet.getRange('B1').getValue() || '';
+    } else {
+      const stored = readClientState(ss, clientId);
+      if (!forceSheet && stored) parsedState = stored.state;
+      updatedAt = stored ? stored.updatedAt : '';
+    }
+
+    // Bé Mi: tự dò tab Macro 3 / Target load như cũ. Khách khác: chỉ quét tab được chỉ định rõ.
+    let scanResult = { weeks: [], stats: { sheetFound: false, skipped: true } };
+    if (isLegacy || programTab) scanResult = scanMacro3Sheet(ss, programTab);
+    let targetLoadScan = null;
+    if (isLegacy || targetTab) targetLoadScan = scanTargetLoadSheet(ss, targetTab);
+
+    return jsonOutput({
+      status: 'ok',
+      bridgeVersion: BRIDGE_VERSION,
+      multiClient: true,
+      clientId: clientId,
+      appState: parsedState,
+      macroWeeks: scanResult.weeks,
+      scannedAnchors: targetLoadScan ? targetLoadScan.anchors : null,
+      e1rmHistory: targetLoadScan ? targetLoadScan.history : [],
+      scanStats: scanResult.stats,
+      updatedAt: updatedAt || new Date().toLocaleString('vi-VN')
+    });
+  } catch (err) {
+    return jsonOutput({ status: 'error', bridgeVersion: BRIDGE_VERSION, message: err.toString() });
+  }
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      throw new Error('Không nhận được dữ liệu postData từ ứng dụng.');
+    }
+
+    const payload = JSON.parse(e.postData.contents);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const clientId = normalizeClientId(payload.clientId);
+    const isLegacy = clientId === DEFAULT_CLIENT_ID;
+
+    if (payload.appState) {
+      if (isLegacy) {
+        saveFullAppState(ss, payload.appState);
+      } else {
+        saveClientState(ss, clientId, payload.clientName || clientId, payload.appState);
+      }
+    }
+
+    if (payload.flatLogs && Array.isArray(payload.flatLogs) && payload.flatLogs.length > 0) {
+      const logSheetName = isLegacy ? 'App_Workout_Logs' : clientLogSheetName(clientId, payload.clientName);
+      logWorkoutSets(ss, payload.flatLogs, logSheetName);
+    }
+
+    return jsonOutput({ status: 'ok', bridgeVersion: BRIDGE_VERSION, clientId: clientId, message: 'Synced successfully' });
+  } catch (err) {
+    return jsonOutput({ status: 'error', bridgeVersion: BRIDGE_VERSION, message: err.toString() });
+  }
+}
+
+function saveFullAppState(ss, appStateObj) {
+  const dbSheet = getOrCreateSheet(ss, 'App_State_DB');
+  dbSheet.getRange('A1').setValue(JSON.stringify(appStateObj));
+  dbSheet.getRange('B1').setValue(new Date().toLocaleString('vi-VN'));
+}
+
+/**
+ * App_Clients_DB: A = clientId, B = tên khách, C = cập nhật lúc, D = số mảnh JSON, E.. = các mảnh JSON
+ */
+function findClientRow(dbSheet, clientId) {
+  const lastRow = dbSheet.getLastRow();
+  if (lastRow < 2) return -1;
+  const ids = dbSheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]).trim() === clientId) return i + 2;
+  }
+  return -1;
+}
+
+function getClientsDbSheet(ss) {
+  const sheet = getOrCreateSheet(ss, CLIENTS_DB_SHEET);
+  if (sheet.getLastRow() < 1) {
+    sheet.getRange(1, 1, 1, 5).setValues([['Mã khách', 'Tên khách', 'Cập nhật lúc', 'Số mảnh JSON', 'Dữ liệu JSON (chia nhỏ)']]).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function readClientState(ss, clientId) {
+  const dbSheet = getClientsDbSheet(ss);
+  const row = findClientRow(dbSheet, clientId);
+  if (row === -1) return null;
+  const chunkCount = parseInt(dbSheet.getRange(row, 4).getValue(), 10) || 0;
+  if (chunkCount <= 0) return null;
+  const chunks = dbSheet.getRange(row, 5, 1, chunkCount).getValues()[0];
+  const raw = chunks.map(function(c) { return String(c || ''); }).join('');
+  if (!raw.trim()) return null;
+  return { state: JSON.parse(raw), updatedAt: dbSheet.getRange(row, 3).getValue() || '' };
+}
+
+function saveClientState(ss, clientId, clientName, appStateObj) {
+  const dbSheet = getClientsDbSheet(ss);
+  let row = findClientRow(dbSheet, clientId);
+  if (row === -1) row = Math.max(2, dbSheet.getLastRow() + 1);
+
+  const json = JSON.stringify(appStateObj);
+  const chunks = [];
+  for (let i = 0; i < json.length; i += CELL_CHUNK_SIZE) chunks.push(json.substring(i, i + CELL_CHUNK_SIZE));
+  if (chunks.length === 0) chunks.push('');
+
+  // Xóa các mảnh cũ (nếu lần trước dài hơn) rồi ghi mới
+  const lastCol = dbSheet.getLastColumn();
+  if (lastCol >= 5) dbSheet.getRange(row, 5, 1, lastCol - 4).clearContent();
+  dbSheet.getRange(row, 1, 1, 4).setValues([[clientId, clientName, new Date().toLocaleString('vi-VN'), chunks.length]]);
+  dbSheet.getRange(row, 5, 1, chunks.length).setNumberFormat('@').setValues([chunks]);
+}
+
+function clientLogSheetName(clientId, clientName) {
+  const base = String(clientName || clientId).replace(/[\[\]\*\?\/\\:]/g, ' ').trim().substring(0, 60);
+  return 'Logs - ' + (base || clientId);
+}
+
+function logWorkoutSets(ss, flatLogs, sheetName) {
+  const logSheet = getOrCreateSheet(ss, sheetName || 'App_Workout_Logs');
+  logSheet.clearContents();
+
+  const headers = [
+    'Tuần / Block', 'Thứ & Ngày', 'Buổi tập', 'Bài tập', 'Nhóm cơ',
+    'Set', 'Tạ (kg)', 'Đơn vị', 'Reps thực tế', 'RPE', 'Nguồn bài', 'Ghi chú'
+  ];
+  logSheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+
+  const rows = flatLogs.map(function(item) {
+    return [
+      item.week || '',
+      item.day || '',
+      item.sessionTitle || '',
+      item.exercise || '',
+      item.target || '',
+      item.set || '',
+      item.load || '',
+      item.unit || '',
+      item.reps || '',
+      item.rpe || '',
+      item.addedByMi || '',
+      item.note || ''
+    ];
+  });
+
+  logSheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+/**
+ * Quét thông minh tab "Macro 3 - 2026" / "Macro 3 2026" (hỗ trợ đầy đủ Thứ 2 -> Thứ 7 và cụm 3 cột cuối bảng)
+ */
+function scanMacro3Sheet(ss, tabName) {
+  const explicitTab = String(tabName || '').trim();
+  const sheet = explicitTab
+    ? ss.getSheetByName(explicitTab)
+    : (ss.getSheetByName('Macro 3 - 2026') ||
+       ss.getSheetByName('Macro 3 2026') ||
+       ss.getSheets().find(function(s) {
+         const n = s.getName().toLowerCase();
+         return n.indexOf('macro 3') !== -1 || n.indexOf('macro3') !== -1;
+       }));
+
+  if (!sheet) {
+    return { weeks: [], stats: { sheetFound: false, error: 'Không tìm thấy tab ' + (explicitTab || 'Macro 3 - 2026') } };
+  }
+
+  const range = sheet.getDataRange();
+  const data = range.getDisplayValues();
+  const rawValues = range.getValues();
+  if (!data || data.length < 2) {
+    return { weeks: [], stats: { sheetFound: true, sheetName: sheet.getName(), validExercises: 0 } };
+  }
+
+  const schemeColHits = {};
+  const headerSchemeCols = {};
+  const excludedCols = {};
+  const schemeRegex = /^(\d+\s*[xX×*]\s*\d+\+?|\d+\s*TOTAL)$/i;
+  const schemeHeaderRegex = /^(set\s*[\/x×*]\s*reps?|sets?\s*[\/x×*]\s*reps?(\s*&\s*load)?)$/i;
+  const nonSchemeHeaderRegex = /^(coach\s*note|note|ghi\s*chú|target|nhóm\s*cơ|load|tạ)$/i;
+
+  for (let r = 0; r < data.length; r++) {
+    for (let c = 0; c < data[r].length; c++) {
+      const val = (data[r][c] || '').trim();
+      if (!val) continue;
+      if (schemeHeaderRegex.test(val)) {
+        headerSchemeCols[c] = true;
+      } else if (nonSchemeHeaderRegex.test(val)) {
+        excludedCols[c] = true;
+      } else if (schemeRegex.test(val)) {
+        schemeColHits[c] = (schemeColHits[c] || 0) + 1;
+      }
+    }
+  }
+
+  const candidateCols = Object.keys(schemeColHits)
+    .concat(Object.keys(headerSchemeCols))
+    .map(function(k) { return parseInt(k, 10); })
+    .filter(function(c, idx, arr) { return arr.indexOf(c) === idx && c >= 1; })
+    .sort(function(a, b) { return a - b; });
+
+  const dayAnchorCols = [];
+  candidateCols.forEach(function(c) {
+    if (excludedCols[c] && !headerSchemeCols[c]) return;
+    const isStrongScheme = !!headerSchemeCols[c] || (schemeColHits[c] || 0) >= 3;
+    if (!isStrongScheme) return;
+
+    const lastAccepted = dayAnchorCols.length > 0 ? dayAnchorCols[dayAnchorCols.length - 1] : -99;
+    // Bỏ qua các cột LOAD/TARGET/COACH NOTE nằm ngay sau cột SET/REP vừa nhận (khoảng cách <= 4),
+    // trừ khi cột đó có tiêu đề chính thức là SET/REP (hỗ trợ cụm 3 cột cuối bảng).
+    if (!headerSchemeCols[c] && (c - lastAccepted) <= 4) return;
+    if (headerSchemeCols[c] && (c - lastAccepted) <= 2) return;
+
+    dayAnchorCols.push(c);
+  });
+
+  if (dayAnchorCols.length === 0) {
+    return { weeks: [], stats: { sheetFound: true, error: 'Không tìm thấy cột Sets x Reps hợp lệ.' } };
+  }
+
+  const weekBannerRegex = /(week\s*\d+|tuần\s*\d+|block\s*\d+|\d{1,2}\/\d{1,2}\s*[-–]\s*\d{1,2}\/\d{1,2})/i;
+  const weekSegments = [];
+  let currentSeg = {
+    rawBanner: 'WEEK 1 / BLOCK 1 (ACCUMULATION)',
+    startRow: 0,
+    endRow: data.length - 1
+  };
+
+  for (let r = 0; r < data.length; r++) {
+    const rowBanner = findWeekBannerInRow(data[r], weekBannerRegex);
+    if (rowBanner) {
+      if (r > currentSeg.startRow) {
+        currentSeg.endRow = r - 1;
+        weekSegments.push(currentSeg);
+      }
+      currentSeg = {
+        rawBanner: rowBanner,
+        startRow: r + 1,
+        endRow: data.length - 1
+      };
+    }
+  }
+  weekSegments.push(currentSeg);
+
+  const blacklistPattern = /^(tổng|total|volume|ghi chú|coach note|note|tuần|week|block|macro|target|nhóm cơ|bài tập|exercise|sets?|reps?|set\/rep|set\s*x\s*rep|load|tạ|rpe|rir|main workout|rest|nghỉ|lưu ý|mục tiêu|#ref!|#value!|#n\/a|err)/i;
+  const muscleLabelBlacklist = /^(glute(\s*&\s*hams)?|upper\s*glute|quads?|lat(\s*&\s*back)?|back\s*&\s*rhomboi[dr]|mid\s*back(\s*&\s*traps)?|chest(\s*&\s*shoulder)?|rear\s*delt(\s*&\s*upper\s*back)?|abs(\s*&\s*hip\s*flexor)?)$/i;
+  const datePattern = /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?)$/;
+
+  // Kiểm tra quy ước ngày trên toàn sheet (Google Sheets US thường hiển thị M/D như 11/30, 12/7..12/11)
+  const globalMonthFirst = detectSheetMonthFirst(data, datePattern);
+
+  const weeks = [];
+  let totalValidExercises = 0;
+  let skippedNoiseRows = 0;
+
+  weekSegments.forEach(function(seg, wIdx) {
+    const parsedMeta = parseBlockAndWeek(seg.rawBanner, wIdx + 1);
+    const segMonthFirst = detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalMonthFirst);
+    const sessions = [];
+
+    dayAnchorCols.forEach(function(schemeCol, dIdx) {
+      const nameCol = schemeCol - 1;
+      const loadCol = schemeCol + 1;
+      const targetCol = schemeCol + 2;
+      const noteCol = schemeCol + 3;
+
+      let detectedSessionTitle = '';
+      let detectedDateStr = '';
+      let detectedDateVal = null;
+      let detectedCardio = '';
+      let detectedFocusHint = '';
+      let currentBlockTitle = '';
+      let currentBlockDate = '';
+      let currentBlockDateVal = null;
+      let currentBlockCardio = '';
+      let currentBlockExercises = [];
+
+      function flushVerticalSubSession(subIdx) {
+        if (currentBlockExercises.length === 0) return;
+        const resolvedDay = resolveDayOfWeekInfo(
+          currentBlockDate || detectedDateStr,
+          dIdx,
+          currentBlockDateVal || detectedDateVal,
+          segMonthFirst,
+          parsedMeta.yearHint
+        );
+        const dayChipLabel = resolvedDay.formattedDate
+          ? (resolvedDay.dayName + ' (' + resolvedDay.formattedDate + ')')
+          : resolvedDay.dayName;
+        const fullDateHeader = (resolvedDay.formattedDate
+          ? (resolvedDay.dayName + ', ' + resolvedDay.formattedDate)
+          : resolvedDay.dayName) + ' • ' + parsedMeta.shortBlockWeek;
+        const sessionTitle = currentBlockTitle || detectedSessionTitle || inferSessionTitle(currentBlockExercises);
+        const focusLine = parsedMeta.blockLabel + ' • ' + parsedMeta.phaseFocus + (detectedFocusHint ? ' • ' + detectedFocusHint : '');
+
+        sessions.push({
+          id: 'S_M3_' + wIdx + '_' + dIdx + '_' + subIdx,
+          dayOrder: resolvedDay.dayOrder,
+          dayShort: dayChipLabel,
+          dateLabel: fullDateHeader,
+          title: sessionTitle,
+          focus: focusLine,
+          cardio: currentBlockCardio || detectedCardio || 'Giãn cơ cuối buổi 10 phút',
+          cardioDone: false,
+          exercises: currentBlockExercises
+        });
+
+        currentBlockExercises = [];
+        currentBlockTitle = '';
+        currentBlockDate = '';
+        currentBlockDateVal = null;
+        currentBlockCardio = '';
+      }
+
+      if (seg.startRow === 0 && data[0] && nameCol < data[0].length) {
+        const topCell = (data[0][nameCol] || '').trim();
+        const topRaw = rawValues[0] ? rawValues[0][nameCol] : null;
+        if (datePattern.test(topCell) || isValidDateObj(topRaw)) {
+          detectedDateStr = topCell;
+          detectedDateVal = isValidDateObj(topRaw) ? topRaw : null;
+          currentBlockDate = topCell;
+          currentBlockDateVal = detectedDateVal;
+        }
+      }
+
+      let subSessionCounter = 0;
+
+      for (let r = seg.startRow; r <= seg.endRow; r++) {
+        const row = data[r] || [];
+        const rawRow = rawValues[r] || [];
+        const rawName = nameCol < row.length ? (row[nameCol] || '').trim() : '';
+        const rawNameVal = nameCol < rawRow.length ? rawRow[nameCol] : null;
+        const rawScheme = schemeCol < row.length ? (row[schemeCol] || '').trim() : '';
+        const rawLoad = loadCol < row.length ? (row[loadCol] || '').trim() : '';
+        const rawTarget = targetCol < row.length ? (row[targetCol] || '').trim() : '';
+        const rawNote = noteCol < row.length ? (row[noteCol] || '').trim() : '';
+
+        if (!rawName && !rawScheme) continue;
+
+        if ((datePattern.test(rawName) || isValidDateObj(rawNameVal)) && !schemeRegex.test(rawScheme)) {
+          if (currentBlockExercises.length > 0) {
+            flushVerticalSubSession(subSessionCounter++);
+          }
+          detectedDateStr = rawName;
+          detectedDateVal = isValidDateObj(rawNameVal) ? rawNameVal : null;
+          currentBlockDate = rawName;
+          currentBlockDateVal = detectedDateVal;
+          continue;
+        }
+
+        if (/^cardio/i.test(rawName)) {
+          const cardioVal = rawScheme || rawNote || rawLoad || 'Cardio cuối buổi 15 phút';
+          detectedCardio = cardioVal;
+          currentBlockCardio = cardioVal;
+          continue;
+        }
+
+        if (!schemeRegex.test(rawScheme)) {
+          const isHeaderNoise = blacklistPattern.test(rawName) || muscleLabelBlacklist.test(rawName);
+          if (rawName && !isHeaderNoise && rawName.length <= 45 && !/^\d+(\.\d+)?$/.test(rawName)) {
+            if (currentBlockExercises.length > 0 && !currentBlockDate) {
+              flushVerticalSubSession(subSessionCounter++);
+            }
+            if (!detectedSessionTitle) detectedSessionTitle = rawName.toUpperCase();
+            currentBlockTitle = rawName.toUpperCase();
+          } else if (rawName) {
+            skippedNoiseRows++;
+          }
+          continue;
+        }
+
+        if (!rawName || rawName.length < 2 || blacklistPattern.test(rawName) || muscleLabelBlacklist.test(rawName) || /^\d+(\.\d+)?$/.test(rawName)) {
+          skippedNoiseRows++;
+          continue;
+        }
+
+        let sets = 3, reps = 10, plusSet = false;
+        const totalMatch = rawScheme.match(/^(\d+)\s*TOTAL$/i);
+        if (totalMatch) {
+          sets = 3;
+          reps = Math.round(parseInt(totalMatch[1], 10) / 3);
+          plusSet = true;
+        } else {
+          const srMatch = rawScheme.match(/^(\d+)\s*[xX×*]\s*(\d+)(\+?)$/);
+          sets = parseInt(srMatch[1], 10);
+          reps = parseInt(srMatch[2], 10);
+          plusSet = srMatch[3] === '+';
+        }
+
+        if (sets < 1 || sets > 15 || reps < 1 || reps > 100) {
+          skippedNoiseRows++;
+          continue;
+        }
+
+        const parsedLoad = parseSmartLoad(rawLoad);
+        const cleanName = rawName.replace(/\/$/, '').trim().toUpperCase();
+        const safeTarget = (rawTarget && rawTarget.length <= 28 && !datePattern.test(rawTarget) && !schemeRegex.test(rawTarget))
+          ? rawTarget
+          : '';
+        const targetMuscle = detectMuscleGroup(cleanName, safeTarget);
+        const restSec = inferRestSeconds(cleanName, sets, reps);
+
+        let defaultSetRpe = 8.0;
+        const safeNote = (rawNote && rawNote.length <= 120 && !datePattern.test(rawNote) && !schemeRegex.test(rawNote))
+          ? rawNote
+          : '';
+        const rpeNoteMatch = safeNote.match(/RPE\s*(\d+(?:\.\d+)?)/i);
+        const rirNoteMatch = safeNote.match(/(\d+(?:-\d+)?)\s*RIR/i);
+        if (rpeNoteMatch) {
+          defaultSetRpe = Math.min(10, Math.max(5, parseFloat(rpeNoteMatch[1])));
+          if (!detectedFocusHint) detectedFocusHint = 'Target RPE ' + rpeNoteMatch[1];
+        } else if (rirNoteMatch) {
+          if (!detectedFocusHint) detectedFocusHint = 'Mục tiêu ' + rirNoteMatch[1] + ' RIR';
+        }
+
+        const logs = [];
+        for (let i = 1; i <= sets; i++) {
+          logs.push({ set: i, load: parsedLoad.load, reps: reps, rpe: defaultSetRpe, done: false });
+        }
+
+        let cleanNote = blacklistPattern.test(safeNote) ? '' : safeNote;
+        if (/^[xX\-]+$/.test(cleanNote)) cleanNote = '';
+        const finalNote = totalMatch ? (rawScheme.toUpperCase() + (cleanNote ? ' • ' + cleanNote : '')) : cleanNote;
+
+        currentBlockExercises.push({
+          id: 'EX_M3_' + wIdx + '_' + dIdx + '_' + subSessionCounter + '_' + currentBlockExercises.length,
+          name: cleanName,
+          target: targetMuscle,
+          sets: sets,
+          reps: reps,
+          plusSet: plusSet,
+          load: parsedLoad.load,
+          unit: parsedLoad.unit,
+          rest: restSec,
+          note: finalNote,
+          traineeNote: '',
+          addedByMi: false,
+          logs: logs
+        });
+
+        totalValidExercises++;
+      }
+
+      if (currentBlockExercises.length > 0) {
+        flushVerticalSubSession(subSessionCounter++);
+      }
+    });
+
+    if (sessions.length > 0) {
+      sessions.sort(function(a, b) {
+        return (a.dayOrder || 99) - (b.dayOrder || 99);
+      });
+
+      weeks.push({
+        id: 'MACRO3_B' + parsedMeta.blockNum + '_W' + parsedMeta.weekNum + '_' + wIdx,
+        blockName: parsedMeta.blockLabel,
+        weekNumber: parsedMeta.weekNum,
+        label: parsedMeta.fullLabel,
+        targetGluteSets: Math.min(34, 24 + (parsedMeta.weekNum - 1) * 2),
+        targetBackSets: Math.min(26, 16 + (parsedMeta.weekNum - 1) * 2),
+        sessions: sessions
+      });
+    }
+  });
+
+  return {
+    weeks: weeks,
+    stats: {
+      sheetFound: true,
+      sheetName: sheet.getName(),
+      weeksDetected: weeks.length,
+      validExercises: totalValidExercises,
+      skippedNoiseRows: skippedNoiseRows
+    }
+  };
+}
+
+function isValidDateObj(val) {
+  return Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime());
+}
+
+function detectSheetMonthFirst(data, datePattern) {
+  let monthFirstEvidence = 0;
+  let dayFirstEvidence = 0;
+  for (let r = 0; r < data.length; r++) {
+    for (let c = 0; c < data[r].length; c++) {
+      const cell = (data[r][c] || '').trim();
+      if (!datePattern.test(cell)) continue;
+      const m = cell.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
+      if (m) {
+        const p1 = parseInt(m[1], 10);
+        const p2 = parseInt(m[2], 10);
+        if (p2 > 12 && p1 <= 12) monthFirstEvidence++;
+        else if (p1 > 12 && p2 <= 12) dayFirstEvidence++;
+      }
+    }
+  }
+  return monthFirstEvidence > dayFirstEvidence;
+}
+
+function detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalFallback) {
+  const rowPairs = [];
+  for (let r = seg.startRow; r <= seg.endRow; r++) {
+    const row = data[r] || [];
+    const pairs = [];
+    dayAnchorCols.forEach(function(sc) {
+      const cell = (row[sc - 1] || '').trim();
+      if (datePattern.test(cell)) {
+        const m = cell.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
+        if (m) pairs.push([parseInt(m[1], 10), parseInt(m[2], 10)]);
+      }
+    });
+    if (pairs.length >= 2) rowPairs.push(pairs);
+  }
+
+  for (let i = 0; i < rowPairs.length; i++) {
+    const pairs = rowPairs[i];
+    for (let j = 0; j < pairs.length; j++) {
+      if (pairs[j][1] > 12 && pairs[j][0] <= 12) return true;
+      if (pairs[j][0] > 12 && pairs[j][1] <= 12) return false;
+    }
+    // Nếu p1 giữ nguyên (VD: 12) và p2 tăng dần đều (7, 8, 9, 10, 11) -> chuẩn M/D của Google Sheets
+    const sameP1 = pairs.every(function(p) { return p[0] === pairs[0][0]; });
+    const incP2 = pairs.every(function(p, idx) { return idx === 0 || p[1] > pairs[idx - 1][1]; });
+    if (sameP1 && incP2 && pairs[0][0] <= 12) return true;
+
+    const sameP2 = pairs.every(function(p) { return p[1] === pairs[0][1]; });
+    const incP1 = pairs.every(function(p, idx) { return idx === 0 || p[0] > pairs[idx - 1][0]; });
+    if (sameP2 && incP1 && pairs[0][1] <= 12) return false;
+  }
+
+  return !!globalFallback;
+}
+
+function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFirst, yearHint) {
+  const dayNamesVN = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'];
+  let y = yearHint || 2026;
+  let m = 0;
+  let d = 0;
+
+  if (isValidDateObj(rawDateObj)) {
+    y = rawDateObj.getFullYear();
+    m = rawDateObj.getMonth() + 1;
+    d = rawDateObj.getDate();
+  } else if (rawDate) {
+    const isoMatch = rawDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    const slashMatch = rawDate.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?$/);
+
+    if (isoMatch) {
+      y = parseInt(isoMatch[1], 10);
+      m = parseInt(isoMatch[2], 10);
+      d = parseInt(isoMatch[3], 10);
+    } else if (slashMatch) {
+      const p1 = parseInt(slashMatch[1], 10);
+      const p2 = parseInt(slashMatch[2], 10);
+      if (slashMatch[3]) {
+        y = parseInt(slashMatch[3], 10);
+        if (y < 100) y += 2000;
+      }
+      if (p2 > 12 && p1 <= 12) {
+        m = p1;
+        d = p2;
+      } else if (p1 > 12 && p2 <= 12) {
+        d = p1;
+        m = p2;
+      } else if (useMonthFirst) {
+        m = p1;
+        d = p2;
+      } else {
+        d = p1;
+        m = p2;
+      }
+    }
+  }
+
+  const formattedDate = (m >= 1 && m <= 12 && d >= 1 && d <= 31)
+    ? (String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0'))
+    : formatSheetDate(rawDate, useMonthFirst);
+
+  if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+    const dt = new Date(y, m - 1, d);
+    if (!isNaN(dt.getTime())) {
+      const jsDay = dt.getDay();
+      const orderIdx = jsDay === 0 ? 6 : (jsDay - 1);
+      return {
+        dayName: dayNamesVN[orderIdx],
+        dayOrder: orderIdx + 1,
+        formattedDate: formattedDate
+      };
+    }
+  }
+
+  const safeIdx = Math.min(dayNamesVN.length - 1, Math.max(0, fallbackColIndex));
+  return {
+    dayName: dayNamesVN[safeIdx],
+    dayOrder: safeIdx + 1,
+    formattedDate: formattedDate
+  };
+}
+
+function findWeekBannerInRow(rowCells, regex) {
+  for (let c = 0; c < rowCells.length; c++) {
+    const val = (rowCells[c] || '').trim();
+    if (val && regex.test(val) && val.length <= 65) {
+      return val;
+    }
+  }
+  return null;
+}
+
+function parseBlockAndWeek(rawBanner, fallbackWeekNum) {
+  const upper = (rawBanner || '').toUpperCase();
+  const weekMatch = upper.match(/(?:WEEK|TUẦN)\s*(\d+)/);
+  const blockMatch = upper.match(/BLOCK\s*(\d+)/);
+  const dateRangeMatch = rawBanner.match(/(\d{1,2}\/\d{1,2}\s*[-–]\s*\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/);
+  const yearMatch = rawBanner.match(/\b(20\d{2})\b/);
+
+  const weekNum = weekMatch ? parseInt(weekMatch[1], 10) : fallbackWeekNum;
+  const blockNum = blockMatch ? parseInt(blockMatch[1], 10) : (fallbackWeekNum > 4 ? 2 : 1);
+
+  let phaseFocus = blockNum === 2 ? 'Hypertrophy' : 'Mechanical Tension';
+  if (upper.indexOf('ACCUM') !== -1) phaseFocus = 'Accumulation • Mechanical Tension';
+  else if (upper.indexOf('HYPER') !== -1) phaseFocus = 'Hypertrophy';
+  else if (upper.indexOf('PEAK') !== -1 || upper.indexOf('STRENGTH') !== -1) phaseFocus = 'Strength / Peak';
+
+  const blockLabel = 'Block ' + blockNum;
+  const shortBlockWeek = blockLabel + ' • Tuần ' + weekNum;
+  const dateSuffix = dateRangeMatch ? (' (' + dateRangeMatch[1] + ')') : '';
+
+  return {
+    blockNum: blockNum,
+    weekNum: weekNum,
+    yearHint: yearMatch ? parseInt(yearMatch[1], 10) : 2026,
+    blockLabel: blockLabel,
+    phaseFocus: phaseFocus,
+    shortBlockWeek: shortBlockWeek,
+    fullLabel: blockLabel + ' • Tuần ' + weekNum + dateSuffix + ' — ' + phaseFocus
+  };
+}
+
+function formatSheetDate(rawDate, useMonthFirst) {
+  if (!rawDate) return '';
+  const isoMatch = rawDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return isoMatch[3].padStart(2, '0') + '/' + isoMatch[2].padStart(2, '0');
+  }
+  const slashMatch = rawDate.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
+  if (slashMatch) {
+    const p1 = parseInt(slashMatch[1], 10);
+    const p2 = parseInt(slashMatch[2], 10);
+    if (p2 > 12 && p1 <= 12) {
+      return String(p2).padStart(2, '0') + '/' + String(p1).padStart(2, '0');
+    }
+    if (p1 > 12 && p2 <= 12) {
+      return String(p1).padStart(2, '0') + '/' + String(p2).padStart(2, '0');
+    }
+    if (useMonthFirst) {
+      return String(p2).padStart(2, '0') + '/' + String(p1).padStart(2, '0');
+    }
+    return String(p1).padStart(2, '0') + '/' + String(p2).padStart(2, '0');
+  }
+  return rawDate;
+}
+
+function parseSmartLoad(rawLoad) {
+  if (!rawLoad || /^bw$/i.test(rawLoad) || rawLoad === '-') {
+    return { load: 0, unit: 'BW' };
+  }
+  const rangeMatch = rawLoad.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)$/);
+  if (rangeMatch) {
+    return { load: parseFloat(rangeMatch[1].replace(',', '.')), unit: 'kg' };
+  }
+  const numMatch = rawLoad.match(/(\d+(?:[.,]\d+)?)/);
+  if (numMatch) {
+    const val = parseFloat(numMatch[1].replace(',', '.'));
+    return { load: val, unit: 'kg' };
+  }
+  return { load: 0, unit: 'BW' };
+}
+
+function detectMuscleGroup(upperName, rawTarget) {
+  const t = (rawTarget || '').toUpperCase();
+  if (t.indexOf('UPPER GLUTE') !== -1) return 'UPPER GLUTE';
+  if (t.indexOf('HAMS') !== -1) return 'GLUTE & HAMS';
+  if (t.indexOf('GLUTE') !== -1) return 'GLUTE';
+  if (t.indexOf('QUAD') !== -1) return 'QUADS';
+  if (t.indexOf('REAR DELT') !== -1) return 'REAR DELT';
+  if (t.indexOf('LAT') !== -1) return 'LAT';
+  if (t.indexOf('TRAP') !== -1 || t.indexOf('BACK') !== -1 || t.indexOf('RHOMBOI') !== -1) return 'MID BACK & TRAPS';
+  if (t.indexOf('CHEST') !== -1 || t.indexOf('SHOULDER') !== -1) return 'CHEST & SHOULDER';
+  if (t.indexOf('ABS') !== -1 || t.indexOf('HIP FLEXOR') !== -1) return 'ABS & HIP FLEXOR';
+
+  if (upperName.indexOf('DEADLIFT') !== -1 || upperName.indexOf('RDL') !== -1) return 'GLUTE & HAMS';
+  if (upperName.indexOf('ABDUCTION') !== -1 || upperName.indexOf('KICKBACK') !== -1) return 'UPPER GLUTE';
+  if (upperName.indexOf('HIP THRUST') !== -1 || upperName.indexOf('HIP EXTENSION') !== -1 ||
+      upperName.indexOf('SPLIT SQUAT') !== -1 || upperName.indexOf('LUNGE') !== -1 ||
+      upperName.indexOf('ADDUCTOR') !== -1 || upperName.indexOf('STEP UP') !== -1) return 'GLUTE';
+  if (upperName.indexOf('SQUAT') !== -1 || upperName.indexOf('LEG PRESS') !== -1) return 'QUADS';
+  if (upperName.indexOf('REAR DELT') !== -1 || upperName.indexOf('FACE PULL') !== -1) return 'REAR DELT';
+  if (upperName.indexOf('PULLDOWN') !== -1 || upperName.indexOf('PULLOVER') !== -1 ||
+      upperName.indexOf('PULLUP') !== -1 || upperName.indexOf('CHINUP') !== -1) return 'LAT';
+  if (upperName.indexOf('ROW') !== -1 || upperName.indexOf('SCAPULLAR') !== -1) return 'MID BACK & TRAPS';
+  if (upperName.indexOf('BENCH PRESS') !== -1 || upperName.indexOf('DB PRESS') !== -1) return 'CHEST & SHOULDER';
+  if (upperName.indexOf('LEG RAISE') !== -1 || upperName.indexOf('DRAGON') !== -1 || upperName.indexOf('PLANK') !== -1) return 'ABS & HIP FLEXOR';
+  return 'GLUTE';
+}
+
+function inferSessionTitle(exercises) {
+  const targets = exercises.map(function(e) { return e.target; }).join(' ');
+  if (targets.indexOf('QUAD') !== -1 && targets.indexOf('GLUTE') !== -1) {
+    return 'HYPERTROPHY (LOWER)';
+  }
+  if (targets.indexOf('GLUTE') !== -1 && targets.indexOf('LAT') === -1 && targets.indexOf('CHEST') === -1) {
+    return 'LOWER / GLUTE FOCUS';
+  }
+  if (targets.indexOf('CHEST') !== -1 || targets.indexOf('LAT') !== -1) {
+    return 'UPPER BODY';
+  }
+  return 'FULL WORKOUT';
+}
+
+function inferRestSeconds(upperName, sets, reps) {
+  if (upperName.indexOf('DEADLIFT') !== -1 || upperName.indexOf('SQUAT') !== -1) return 120;
+  if (upperName.indexOf('ABDUCTION') !== -1 || upperName.indexOf('KICKBACK') !== -1 ||
+      upperName.indexOf('REAR DELT') !== -1 || upperName.indexOf('LEG RAISE') !== -1 ||
+      upperName.indexOf('DRAGON') !== -1 || upperName.indexOf('ADDUCTOR') !== -1 ||
+      upperName.indexOf('PULLOVER') !== -1) {
+    return 60;
+  }
+  return reps <= 5 ? 120 : 90;
+}
+
+/**
+ * Quét bảng Anchor 1RM & lịch sử Est. 1RM (Plus Set Log) từ tab "Target load (MIDEN)"
+ */
+function scanTargetLoadSheet(ss, tabName) {
+  const explicitTab = String(tabName || '').trim();
+  const sheet = explicitTab
+    ? ss.getSheetByName(explicitTab)
+    : (ss.getSheetByName('Target load (MIDEN)') ||
+       ss.getSheetByName('Target load MIDEN') ||
+       ss.getSheets().find(function(s) {
+         return s.getName().toLowerCase().indexOf('target load') !== -1;
+       }));
+  if (!sheet) return null;
+
+  const data = sheet.getDataRange().getDisplayValues();
+  const anchors = {};
+  const history = [];
+  const validLifts = ['DEADLIFT', 'HIP THRUST', 'SQUAT', 'BENCH PRESS'];
+  const fullDateRegex = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+  for (let r = 0; r < data.length; r++) {
+    const colA = (data[r][0] || '').trim().toUpperCase();
+    const colBStr = (data[r][1] || '').trim().toUpperCase();
+
+    if (validLifts.indexOf(colA) !== -1) {
+      const colB = parseFloat((data[r][1] || '').replace(',', '.'));
+      const colC = parseFloat((data[r][2] || '').replace(',', '.'));
+      const colD = parseFloat((data[r][3] || '').replace(',', '.'));
+      const colE = parseFloat((data[r][4] || '').replace(',', '.'));
+      if (!isNaN(colB) && colB > 15 && !isNaN(colD) && colD > 15) {
+        anchors[colA] = {
+          anchor: colB,
+          tests: !isNaN(colC) ? parseInt(colC, 10) : 1,
+          latest: colD,
+          peak: !isNaN(colE) ? colE : colD
+        };
+      } else if (!isNaN(colC) && colC > 15 && !anchors[colA]) {
+        anchors[colA] = {
+          anchor: colC,
+          tests: 1,
+          latest: colC,
+          peak: colC
+        };
+      }
+    }
+
+    // Quét Bảng B (PLUS SET LOG) lấy lịch sử Est. 1RM theo thời gian
+    const dateMatch = (data[r][0] || '').trim().match(fullDateRegex);
+    if (dateMatch && validLifts.indexOf(colBStr) !== -1) {
+      const loadVal = parseFloat((data[r][3] || '').replace(',', '.'));
+      const repsVal = parseInt(data[r][4], 10);
+      const rpeVal = parseFloat((data[r][5] || '').replace(',', '.'));
+      const e1rmVal = parseFloat((data[r][7] || '').replace(',', '.'));
+      if (!isNaN(loadVal) && loadVal > 0 && !isNaN(repsVal) && repsVal > 0 && !isNaN(e1rmVal) && e1rmVal > 15) {
+        const dd = dateMatch[1].padStart(2, '0');
+        const mm = dateMatch[2].padStart(2, '0');
+        const yyyy = dateMatch[3];
+        history.push({
+          entryId: 'SHEET_' + colBStr + '_' + yyyy + mm + dd + '_' + r,
+          date: dd + '/' + mm + '/' + yyyy,
+          sortKey: parseInt(yyyy + mm + dd, 10),
+          lift: colBStr,
+          load: loadVal,
+          reps: repsVal,
+          rpe: !isNaN(rpeVal) ? rpeVal : 8.0,
+          e1rm: e1rmVal,
+          source: 'sheet'
+        });
+      }
+    }
+  }
+
+  history.sort(function(a, b) { return a.sortKey - b.sortKey; });
+
+  return {
+    anchors: Object.keys(anchors).length > 0 ? anchors : null,
+    history: history
+  };
+}
+
+function getOrCreateSheet(ss, name) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+  }
+  return sheet;
+}
