@@ -1,14 +1,14 @@
 {
-  "name": "Miden — Lịch Tập & Autoregulation",
-  "short_name": "Miden",
-  "description": "Lịch tập Macro 3, Autoregulation 1RM & Đồng bộ Google Sheets cho Aiden & Bé Mi",
+  "name": "Miden Fit — Track it for Mi",
+  "short_name": "Miden Fit",
+  "description": "Track it for Mi — Workout Tracker, 1RM Autoregulation, 117-Exercise Library & Google Sheets Sync",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#E6DCCC",
   "theme_color": "#E6DCCC",
-  "lang": "vi",
+  "lang": "en",
   "icons": [
     {
       "src": "./apple-touch-icon.png",
