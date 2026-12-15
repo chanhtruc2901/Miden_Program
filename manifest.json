@@ -1,6 +1,6 @@
 {
-  "name": "Miden Fit — Track it for Mi",
-  "short_name": "Miden Fit",
+  "name": "MiTrack — Track it for Mi",
+  "short_name": "MiTrack",
   "description": "Track it for Mi — Workout Tracker, 1RM Autoregulation, 117-Exercise Library & Google Sheets Sync",
   "start_url": "./index.html",
   "scope": "./",

@@ -1,4 +1,4 @@
-# Miden Fit — Track it for Mi
+# MiTrack — Track it for Mi
 
 An English-language multi-client workout tracking, **RPE / Est. 1RM Autoregulation**, **117-Exercise Movement Science & Mobility Library**, and 2-way Google Sheets PWA built for Coach Aiden and trainees.
 
@@ -15,10 +15,10 @@ An English-language multi-client workout tracking, **RPE / Est. 1RM Autoregulati
 - **Multi-Client Management:** Tap the trainee chip (`👤 Bé Mi ▾`) below `Track it for Mi` to switch clients, add a new client (blank schedule, clone template, or smart scan a Google Sheet tab), edit settings, or delete from device.
   - **Bé Mi** (default client) keeps her existing tabs (`App_State_DB!A1` & `App_Workout_Logs`).
   - **New clients** support shared-sheet (`App_Clients_DB` / `Logs - <Client>`), dedicated Apps Script Web App URL, or local-only storage, with Smart Scanner tab isolation and a bridge `BRIDGE_VERSION = 6` safety check.
-- **Zero-CDN Offline Performance:** Pure Vanilla CSS in **Pantone Warm Neutrals** (`#E6DCCC` / `#3A2819`), `manifest.json`, `sw.js` (`miden-fit-pwa-v7.0`), and `≥ 16px` input font sizes to prevent iOS Safari auto-zoom.
+- **Zero-CDN Offline Performance:** Pure Vanilla CSS in **Pantone Warm Neutrals** (`#E6DCCC` / `#3A2819`), `manifest.json`, `sw.js` (`mitrack-pwa-v7.1`), and `≥ 16px` input font sizes to prevent iOS Safari auto-zoom.
 
 ## Installing on iPhone (PWA)
 
 1. Open the GitHub Pages URL in **Safari** on iPhone.
 2. Tap **Share** in the bottom toolbar → **Add to Home Screen**.
-3. Launch the new **Miden Fit** `M` icon from the Home Screen for full-screen offline use.
+3. Launch the new **MiTrack** `M` icon from the Home Screen for full-screen offline use.
