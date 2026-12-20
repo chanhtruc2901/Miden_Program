@@ -12,11 +12,22 @@
  * - Khách khác: trạng thái lưu trong tab App_Clients_DB (mỗi khách 1 dòng, JSON chia nhỏ nhiều ô để không vượt 50.000 ký tự/ô),
  *   nhật ký tập lưu ở tab riêng "Logs - <Tên khách>"
  * - Khách khác KHÔNG bao giờ quét nhầm tab giáo án của Bé Mi: chỉ quét khi có `programTab` / `targetTab` chỉ định rõ
+ * v7 — AUTH (Users_Auth), BATCH SYNC & EXERCISE LIBRARY API:
+ * - action=AUTH_LOGIN (POST): Kiểm tra username + password_hash (SHA-256 từ client) với tab Users_Auth
+ *   (cột: user_id, username, password_hash, role [COACH/CLIENT], client_sheet_id, status).
+ *   CHỈ trả về { status, token, user_id, role, client_sheet_id } của đúng user đó (không bao giờ trả user khác).
+ * - action=GET_LIBRARY (GET): Quét tab Thu_Vien_Bai_Tap (hỗ trợ lọc theo tham số q).
+ * - action=BATCH_SYNC (POST): Gom toàn bộ payload thay đổi gửi 1 lần, hỗ trợ client_sheet_id riêng từng khách.
+ * - Chạy hàm setupUsersAuthSheet() 1 lần trong Apps Script để tạo sẵn tab Users_Auth.
  */
 
-const BRIDGE_VERSION = 6;
+const BRIDGE_VERSION = 7;
 const DEFAULT_CLIENT_ID = 'be-mi';
 const CLIENTS_DB_SHEET = 'App_Clients_DB';
+const USERS_AUTH_SHEET = 'Users_Auth';
+const EXERCISE_LIB_SHEET = 'Thu_Vien_Bai_Tap';
+const AUTH_SECRET_PROP = 'MITRACK_AUTH_SECRET';
+const AUTH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 ngày
 const CELL_CHUNK_SIZE = 45000;
 
 function normalizeClientId(raw) {
@@ -30,10 +41,306 @@ function jsonOutput(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function resolveTargetSpreadsheet(activeSs, sheetId) {
+  const cleanId = String(sheetId || '').trim();
+  if (!cleanId) return activeSs;
+  try {
+    if (activeSs && typeof activeSs.getId === 'function' && activeSs.getId() === cleanId) {
+      return activeSs;
+    }
+    return SpreadsheetApp.openById(cleanId);
+  } catch (e) {
+    return activeSs;
+  }
+}
+
+function getAuthSecret() {
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+      const props = PropertiesService.getScriptProperties();
+      let secret = props.getProperty(AUTH_SECRET_PROP);
+      if (!secret) {
+        const rand = (typeof Utilities !== 'undefined' && Utilities.getUuid)
+          ? Utilities.getUuid() + '-' + Utilities.getUuid()
+          : String(Math.random()) + '-' + Date.now();
+        props.setProperty(AUTH_SECRET_PROP, rand);
+        secret = rand;
+      }
+      return secret;
+    }
+  } catch (e) {}
+  return 'mitrack-fallback-secret-change-in-properties';
+}
+
+function bytesToHex(bytes) {
+  return bytes.map(function(b) {
+    const v = (b < 0 ? b + 256 : b);
+    return ('0' + v.toString(16)).slice(-2);
+  }).join('');
+}
+
+function safeBase64Encode(str) {
+  if (typeof Utilities !== 'undefined' && Utilities.base64EncodeWebSafe) {
+    return Utilities.base64EncodeWebSafe(str).replace(/=+$/, '');
+  }
+  return str;
+}
+
+function safeBase64Decode(b64) {
+  if (typeof Utilities !== 'undefined' && Utilities.base64DecodeWebSafe && Utilities.newBlob) {
+    let padded = String(b64 || '');
+    while (padded.length % 4 !== 0) padded += '=';
+    return Utilities.newBlob(Utilities.base64DecodeWebSafe(padded)).getDataAsString();
+  }
+  return b64;
+}
+
+function computeHmacHex(message, secret) {
+  if (typeof Utilities !== 'undefined' && Utilities.computeHmacSha256Signature) {
+    const sigBytes = Utilities.computeHmacSha256Signature(message, secret);
+    return bytesToHex(sigBytes);
+  }
+  throw new Error('Utilities.computeHmacSha256Signature is unavailable');
+}
+
+function signAuthToken(userClaims) {
+  const secret = getAuthSecret();
+  const payloadObj = {
+    user_id: String(userClaims.user_id || ''),
+    role: String(userClaims.role || 'CLIENT').toUpperCase(),
+    client_sheet_id: String(userClaims.client_sheet_id || ''),
+    exp: Date.now() + AUTH_TOKEN_TTL_MS
+  };
+  const payloadEncoded = safeBase64Encode(JSON.stringify(payloadObj));
+  const signature = computeHmacHex(payloadEncoded, secret);
+  return payloadEncoded + '.' + signature;
+}
+
+function verifyAuthToken(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 2) return null;
+    const payloadEncoded = parts[0];
+    const providedSig = parts[1];
+    const expectedSig = computeHmacHex(payloadEncoded, getAuthSecret());
+    if (providedSig.length !== expectedSig.length) return null;
+    let diff = 0;
+    for (let i = 0; i < providedSig.length; i++) {
+      diff |= providedSig.charCodeAt(i) ^ expectedSig.charCodeAt(i);
+    }
+    if (diff !== 0) return null;
+    const payload = JSON.parse(safeBase64Decode(payloadEncoded));
+    if (!payload || !payload.exp || Date.now() > payload.exp) return null;
+    return payload;
+  } catch (e) {
+    return null;
+  }
+}
+
+function handleAuthLogin(ss, payload) {
+  const usernameInput = String(payload.username || '').trim().toLowerCase();
+  const hashInput = String(payload.password_hash || '').trim().toLowerCase();
+  if (!usernameInput || !hashInput) {
+    return jsonOutput({
+      status: 'error',
+      bridgeVersion: BRIDGE_VERSION,
+      message: 'Missing username or password hash'
+    });
+  }
+
+  const authSheet = ss.getSheetByName(USERS_AUTH_SHEET);
+  if (!authSheet) {
+    return jsonOutput({
+      status: 'error',
+      bridgeVersion: BRIDGE_VERSION,
+      message: 'Users_Auth tab not found. Run setupUsersAuthSheet() in Apps Script.'
+    });
+  }
+
+  const values = authSheet.getDataRange().getDisplayValues();
+  if (!values || values.length < 2) {
+    return jsonOutput({
+      status: 'error',
+      bridgeVersion: BRIDGE_VERSION,
+      message: 'Invalid username or password'
+    });
+  }
+
+  // Locate column indexes dynamically from header row
+  const headers = values[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+  const colIdx = function(name, fallback) {
+    const i = headers.indexOf(name);
+    return i >= 0 ? i : fallback;
+  };
+  const iUserId = colIdx('user_id', 0);
+  const iUsername = colIdx('username', 1);
+  const iPassHash = colIdx('password_hash', 2);
+  const iRole = colIdx('role', 3);
+  const iSheetId = colIdx('client_sheet_id', 4);
+  const iStatus = colIdx('status', 5);
+
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    const rowUser = String(row[iUsername] || '').trim().toLowerCase();
+    const rowHash = String(row[iPassHash] || '').trim().toLowerCase();
+    const rowStatus = String(row[iStatus] || '').trim().toUpperCase();
+
+    if (rowUser === usernameInput && rowHash === hashInput) {
+      if (rowStatus !== 'ACTIVE') {
+        return jsonOutput({
+          status: 'error',
+          bridgeVersion: BRIDGE_VERSION,
+          message: 'Account is disabled'
+        });
+      }
+      const userId = String(row[iUserId] || '').trim();
+      const role = String(row[iRole] || 'CLIENT').trim().toUpperCase() === 'COACH' ? 'COACH' : 'CLIENT';
+      const clientSheetId = String(row[iSheetId] || '').trim();
+      const token = signAuthToken({ user_id: userId, role: role, client_sheet_id: clientSheetId });
+
+      // Never return other users or password_hash
+      return jsonOutput({
+        status: 'ok',
+        bridgeVersion: BRIDGE_VERSION,
+        token: token,
+        user_id: userId,
+        role: role,
+        client_sheet_id: clientSheetId
+      });
+    }
+  }
+
+  return jsonOutput({
+    status: 'error',
+    bridgeVersion: BRIDGE_VERSION,
+    message: 'Invalid username or password'
+  });
+}
+
+/**
+ * Chạy thủ công 1 lần trong Apps Script để tạo tab Users_Auth chuẩn.
+ * Lưu ý: thay thế password_hash mẫu bằng SHA-256 thực tế của mật khẩu.
+ */
+function setupUsersAuthSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getOrCreateSheet(ss, USERS_AUTH_SHEET);
+  if (sheet.getLastRow() < 1) {
+    sheet.getRange(1, 1, 1, 6).setValues([[
+      'user_id', 'username', 'password_hash', 'role', 'client_sheet_id', 'status'
+    ]]).setFontWeight('bold');
+    // Example row (password_hash is SHA-256 of "changeme123" — please change immediately!)
+    sheet.getRange(2, 1, 1, 6).setValues([[
+      'coach-01',
+      'coach',
+      '494a715f7e9b4071aca61bac42ca858a309524e5864f0920030862a4ae7589be',
+      'COACH',
+      ss.getId(),
+      'ACTIVE'
+    ]]);
+  }
+}
+
+function scanExerciseLibrarySheet(ss, query) {
+  let sheet = ss.getSheetByName(EXERCISE_LIB_SHEET);
+  if (!sheet) {
+    const sheets = ss.getSheets();
+    for (let i = 0; i < sheets.length; i++) {
+      const sName = sheets[i].getName().toLowerCase();
+      if (sName.indexOf('thu_vien_bai_tap') !== -1 || sName.indexOf('library') !== -1) {
+        sheet = sheets[i];
+        break;
+      }
+    }
+  }
+  if (!sheet) return { library: [], found: false };
+
+  const rows = sheet.getDataRange().getDisplayValues();
+  if (!rows || rows.length < 2) return { library: [], found: true };
+
+  const headers = rows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+  const findCol = function(patterns, fallback) {
+    for (let p = 0; p < patterns.length; p++) {
+      for (let c = 0; c < headers.length; c++) {
+        if (headers[c].indexOf(patterns[p]) !== -1) return c;
+      }
+    }
+    return fallback;
+  };
+
+  const cCode = findCol(['code', 'mã'], 0);
+  const cGroup = findCol(['group', 'nhóm'], 1);
+  const cName = findCol(['name', 'tên bài'], 2);
+  const cPrimary = findCol(['primary', 'cơ chính'], 3);
+  const cSyn1 = findCol(['syn1', 'synergist 1', 'phụ 1'], 4);
+  const cSyn2 = findCol(['syn2', 'synergist 2', 'phụ 2'], 5);
+  const cProfile = findCol(['profile', 'hồ sơ'], 6);
+  const cPhase = findCol(['phase', 'giai đoạn'], 7);
+  const cGoal = findCol(['goal', 'mục tiêu'], 8);
+  const cAudience = findCol(['audience', 'đối tượng'], 9);
+  const cBio = findCol(['bio', 'cơ sinh'], 10);
+  const cCue = findCol(['cue', 'hướng dẫn'], 11);
+  const cKw = findCol(['kw', 'keyword', 'từ khóa'], -1);
+
+  const qNorm = String(query || '').trim().toLowerCase();
+  const out = [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r];
+    const name = String(row[cName] || '').trim();
+    const code = String(row[cCode] || '').trim();
+    if (!name && !code) continue;
+
+    const item = {
+      code: code || ('SHEET-' + r),
+      group: String(row[cGroup] || '').trim(),
+      name: name || code,
+      primary: String(row[cPrimary] || '').trim(),
+      syn1: String(row[cSyn1] || '').trim(),
+      syn2: String(row[cSyn2] || '').trim(),
+      profile: String(row[cProfile] || '').trim(),
+      phase: String(row[cPhase] || '').trim(),
+      goal: String(row[cGoal] || '').trim(),
+      audience: String(row[cAudience] || '').trim(),
+      bio: String(row[cBio] || '').trim(),
+      cue: String(row[cCue] || '').trim(),
+      kw: cKw >= 0 ? String(row[cKw] || '').trim() : '',
+      source: 'sheet'
+    };
+
+    if (qNorm) {
+      const hay = [
+        item.code, item.group, item.name, item.primary, item.syn1,
+        item.syn2, item.goal, item.audience, item.bio, item.cue, item.kw
+      ].join(' ').toLowerCase();
+      if (hay.indexOf(qNorm) === -1) continue;
+    }
+    out.push(item);
+  }
+
+  return { library: out, found: true };
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const activeSs = SpreadsheetApp.getActiveSpreadsheet();
+    const action = String(params.action || 'SYNC_PULL').trim().toUpperCase();
+    const targetSheetId = String(params.sheetId || '').trim();
+    const ss = resolveTargetSpreadsheet(activeSs, targetSheetId);
+
+    // Endpoint tải thư viện bài tập từ tab Thu_Vien_Bai_Tap
+    if (action === 'GET_LIBRARY') {
+      const libRes = scanExerciseLibrarySheet(ss, params.q || '');
+      return jsonOutput({
+        status: 'ok',
+        bridgeVersion: BRIDGE_VERSION,
+        library: libRes.library,
+        found: libRes.found,
+        count: libRes.library.length,
+        updatedAt: new Date().toISOString()
+      });
+    }
+
     const forceSheet = params.source === 'macro_sheet';
     const clientId = normalizeClientId(params.client);
     const isLegacy = clientId === DEFAULT_CLIENT_ID;
@@ -86,7 +393,25 @@ function doPost(e) {
     }
 
     const payload = JSON.parse(e.postData.contents);
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const activeSs = SpreadsheetApp.getActiveSpreadsheet();
+    const action = String(payload.action || 'BATCH_SYNC').trim().toUpperCase();
+
+    // Auth Login đối chiếu trực tiếp tab Users_Auth trên Spreadsheet gốc
+    if (action === 'AUTH_LOGIN') {
+      return handleAuthLogin(activeSs, payload);
+    }
+
+    // Kiểm tra token nếu có gửi kèm (không chặn legacy payload không gửi token)
+    let authClaims = null;
+    if (payload.token) {
+      authClaims = verifyAuthToken(payload.token);
+      if (!authClaims) {
+        return jsonOutput({ status: 'error', bridgeVersion: BRIDGE_VERSION, message: 'Session expired. Please sign in again.' });
+      }
+    }
+
+    const sheetIdToOpen = payload.client_sheet_id || (authClaims && authClaims.client_sheet_id) || '';
+    const ss = resolveTargetSpreadsheet(activeSs, sheetIdToOpen);
     const clientId = normalizeClientId(payload.clientId);
     const isLegacy = clientId === DEFAULT_CLIENT_ID;
 
@@ -103,7 +428,14 @@ function doPost(e) {
       logWorkoutSets(ss, payload.flatLogs, logSheetName);
     }
 
-    return jsonOutput({ status: 'ok', bridgeVersion: BRIDGE_VERSION, clientId: clientId, message: 'Synced successfully' });
+    return jsonOutput({
+      status: 'ok',
+      bridgeVersion: BRIDGE_VERSION,
+      clientId: clientId,
+      syncedCount: Array.isArray(payload.pendingQueue) ? payload.pendingQueue.length : 0,
+      syncedAt: new Date().toISOString(),
+      message: 'Batch synced successfully'
+    });
   } catch (err) {
     return jsonOutput({ status: 'error', bridgeVersion: BRIDGE_VERSION, message: err.toString() });
   }

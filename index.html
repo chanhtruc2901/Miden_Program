@@ -1308,6 +1308,84 @@
             text-align: center;
             box-shadow: 0 10px 24px rgba(58, 40, 25, 0.28);
         }
+
+        .pending-sync-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 17px;
+            height: 17px;
+            padding: 0 5px;
+            border-radius: 999px;
+            background: var(--amber);
+            color: var(--white);
+            font-size: 10px;
+            font-weight: 800;
+            line-height: 1;
+        }
+
+        .btn-complete-sync {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 14px 16px;
+            border-radius: 18px;
+            background: var(--mocha);
+            color: var(--white);
+            border: 1px solid rgba(167, 126, 95, 0.4);
+            font-size: 14px;
+            font-weight: 800;
+            box-shadow: 0 8px 20px rgba(58, 40, 25, 0.2);
+            transition: transform 0.12s ease, opacity 0.15s ease;
+        }
+        .btn-complete-sync:active {
+            transform: scale(0.985);
+        }
+        .btn-complete-sync.is-dirty {
+            background: #2E6B4E;
+            border-color: rgba(46, 107, 78, 0.6);
+        }
+
+        .auth-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            background: var(--sand);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: calc(16px + var(--safe-top)) 16px calc(24px + var(--safe-bottom));
+            overflow-y: auto;
+        }
+        .auth-card {
+            width: 100%;
+            max-width: 390px;
+            background: var(--ivory);
+            border: 1px solid var(--honey);
+            border-radius: 26px;
+            padding: 24px 20px;
+            box-shadow: 0 18px 40px rgba(58, 40, 25, 0.16);
+        }
+        .auth-error {
+            padding: 9px 12px;
+            border-radius: 12px;
+            background: var(--danger-bg);
+            color: var(--danger);
+            font-size: 12px;
+            font-weight: 700;
+        }
+        .auth-session-box {
+            padding: 11px 13px;
+            border-radius: 14px;
+            background: var(--ivory);
+            border: 1px solid var(--honey);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
     </style>
 </head>
 <body>
@@ -1338,9 +1416,10 @@
 
             <!-- Action Buttons -->
             <div class="header-actions">
-                <button id="openSyncModalBtn" onclick="openSheetSyncModal()" class="btn-pill-soft">
+                <button id="openSyncModalBtn" onclick="openSheetSyncModal()" class="btn-pill-soft" title="Sync Settings &amp; Manual Sync">
                     <span id="syncDot" class="sync-dot"></span>
                     <span id="headerSyncLabel">Sheets</span>
+                    <span id="pendingSyncBadge" class="hidden pending-sync-badge">0</span>
                 </button>
                 <button id="openAddExHeaderBtn" onclick="openAddExerciseModal(false)" class="btn-pill-primary">
                     <span>+ Add</span>
@@ -1418,6 +1497,12 @@
             <button id="beMiAddExBtn" onclick="openAddExerciseModal(true)" class="btn-dashed-cta">
                 <span>✨</span>
                 <span id="traineeAddExLabel">Bé Mi — Add extra exercise / session note</span>
+            </button>
+
+            <!-- Batch Sync CTA -->
+            <button id="completeAndSyncBtn" type="button" onclick="batchSyncToSheets(true)" class="btn-complete-sync">
+                <span>✓</span>
+                <span id="completeAndSyncLabel">Complete Workout &amp; Sync</span>
             </button>
         </section>
 
@@ -1622,7 +1707,7 @@
             <!-- PANE 1: LIBRARY V3 PICKER & SWAPPER -->
             <div id="addPaneLibrary" class="stack-sm">
                 <div>
-                    <input id="libSearchInput" type="search" oninput="renderLibraryPicker()" placeholder="Search exercise, EX/MOB code, muscle, audience..." class="field-input" autocomplete="off">
+                    <input id="libSearchInput" type="search" oninput="handleLibrarySearchInput(this.value)" placeholder="Search exercise, EX/MOB code, muscle, audience..." class="field-input" autocomplete="off">
                 </div>
 
                 <div class="lib-filter-row no-scrollbar">
@@ -1794,22 +1879,31 @@
                 <p id="sheetTabHint" class="form-hint">Leave blank to auto-detect "Macro 3 - 2026" and "Target load (MIDEN)".</p>
                 <div class="card-header-row">
                     <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--mocha);cursor:pointer;">
-                        <input id="autoSyncCheckbox" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--mocha);">
-                        <span>Auto-push to Sheet on save</span>
+                        <input id="autoSyncCheckbox" type="checkbox" style="width:18px;height:18px;accent-color:var(--mocha);">
+                        <span>Auto-sync on app load</span>
                     </label>
                     <button onclick="saveSyncSettings()" class="btn-soft">Save Settings</button>
                 </div>
             </div>
 
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
-                <button onclick="syncPushToSheets(true)" style="padding:12px;border-radius:16px;background:var(--mocha);color:var(--white);text-align:center;">
-                    <span style="display:block;font-size:12px;font-weight:800;">⬆️ Push to Sheet</span>
-                    <span style="display:block;font-size:10px;color:var(--beige);margin-top:2px;">Save logs &amp; edits</span>
+                <button onclick="batchSyncToSheets(true)" style="padding:12px;border-radius:16px;background:var(--mocha);color:var(--white);text-align:center;">
+                    <span style="display:block;font-size:12px;font-weight:800;">⬆️ Batch Sync Now</span>
+                    <span style="display:block;font-size:10px;color:var(--beige);margin-top:2px;">Push pending queue</span>
                 </button>
                 <button onclick="syncPullFromSheets()" style="padding:12px;border-radius:16px;background:var(--beige);color:var(--mocha);border:1px solid var(--honey);text-align:center;">
                     <span style="display:block;font-size:12px;font-weight:800;">⬇️ Pull from Sheet</span>
-                    <span style="display:block;font-size:10px;color:var(--cocoa);margin-top:2px;">Safe merge, keeps logged sets</span>
+                    <span style="display:block;font-size:10px;color:var(--cocoa);margin-top:2px;">Safe merge, keeps day</span>
                 </button>
+            </div>
+
+            <!-- Account & Session Sign Out -->
+            <div class="auth-session-box">
+                <div class="min-w-0" style="flex:1;">
+                    <span class="eyebrow" style="font-size:10px;">Account Session</span>
+                    <p id="authSessionSummary" class="truncate" style="margin:2px 0 0;font-size:12px;font-weight:800;color:var(--mocha);">Not signed in</p>
+                </div>
+                <button id="authLogoutBtn" type="button" onclick="logoutAuthSession()" class="btn-outline" style="padding:7px 12px;font-size:11px;flex-shrink:0;">Sign Out</button>
             </div>
 
             <div style="padding:13px;border-radius:18px;background:rgba(230,220,204,0.85);border:1px solid var(--honey);" class="stack-sm">
@@ -2012,6 +2106,42 @@
     <!-- Toast Notification Banner -->
     <div id="toastBanner" class="hidden toast-banner" role="status" aria-live="polite"></div>
 
+    <!-- AUTH LOGIN OVERLAY (Coach & Client Shared Login via SHA-256 + Users_Auth) -->
+    <div id="authLoginOverlay" class="hidden auth-overlay" role="dialog" aria-modal="true" aria-labelledby="authLoginTitle">
+        <div class="auth-card stack-md">
+            <div style="display:flex;align-items:center;gap:12px;">
+                <div class="brand-logo" style="width:48px;height:48px;border-radius:14px;flex-shrink:0;" aria-hidden="true">
+                    <img src="./icon-192.png" alt="MiTrack logo" width="48" height="48" style="width:100%;height:100%;display:block;object-fit:cover;">
+                </div>
+                <div>
+                    <h2 id="authLoginTitle" class="brand-title" style="font-size:20px;margin:0;">MiTrack</h2>
+                    <p style="margin:2px 0 0;font-size:12px;font-weight:700;color:var(--cocoa);">Track it for Mi</p>
+                </div>
+            </div>
+
+            <form onsubmit="handleAuthLoginSubmit(event)" class="stack-sm">
+                <div>
+                    <label for="authUsernameInput" class="form-label">Username</label>
+                    <input id="authUsernameInput" type="text" class="field-input" autocomplete="username" autocapitalize="none" placeholder="Enter your username">
+                </div>
+                <div>
+                    <label for="authPasswordInput" class="form-label">Password</label>
+                    <input id="authPasswordInput" type="password" class="field-input" autocomplete="current-password" placeholder="Enter your password">
+                </div>
+                <p id="authErrorText" class="hidden auth-error" style="margin:0;"></p>
+                <button id="authSubmitBtn" type="submit" class="btn-complete-sync" style="margin-top:4px;">Sign In</button>
+            </form>
+
+            <div style="border-top:1px dashed var(--honey);padding-top:12px;text-align:center;">
+                <button id="authGuestBtn" type="button" onclick="continueOfflineGuest()" class="btn-outline" style="width:100%;justify-content:center;padding:10px 12px;font-size:12px;">
+                    Continue Offline (Local Device)
+                </button>
+                <p style="margin:8px 0 0;font-size:11px;color:var(--cocoa);">Password is hashed with SHA-256 on your device before sending.</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="./src/services/api.js"></script>
     <script>
         // =========================================================================
         // 1. SERVICE WORKER REGISTRATION
@@ -2025,7 +2155,8 @@
         // =========================================================================
         // 2. CONFIG, RPE MATRIX & DEFAULT PROGRAM DATA (4 WEEKS x 5 SESSIONS)
         // =========================================================================
-        const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykzXtiPE0jxjnK4u5PBspD6Q0aTDtusoWdbnyegPtz3RFf45c8e-othoS3kP_FryBO/exec';
+        const API = (typeof window !== 'undefined' && window.MiTrackAPI) ? window.MiTrackAPI : null;
+        const DEFAULT_WEB_APP_URL = (API && API.DEFAULT_WEB_APP_URL) || 'https://script.google.com/macros/s/AKfycbwdV4wOXfcTVFF9FVXGFauhBzbt_8Q6_9xdKrPdPS2sprD5mL2k4WM8TfV9ex8_yr6E/exec';
         const STORAGE_KEY_STATE = 'miden_workout_state_v5';
         const STORAGE_KEY_SYNC = 'miden_workout_sync_v5';
         const LEGACY_STATE_KEY_V4 = 'miden_workout_state_v4';
@@ -2036,12 +2167,18 @@
         const DEFAULT_CLIENT_ID = 'be-mi';
         const STORAGE_KEY_CLIENTS = 'miden_clients_v6';
         const STORAGE_KEY_CUSTOM_LIB = 'miden_custom_library_v1';
+        const STORAGE_KEY_NAV = 'mitrack_nav_v1';
+        const STORAGE_KEY_AUTH = 'mitrack_auth_session_v1';
+        const STORAGE_KEY_REMOTE_LIB = 'mitrack_remote_library_v1';
 
         function stateKeyFor(clientId) {
             return clientId === DEFAULT_CLIENT_ID ? STORAGE_KEY_STATE : `miden_state_v6__${clientId}`;
         }
         function syncKeyFor(clientId) {
             return clientId === DEFAULT_CLIENT_ID ? STORAGE_KEY_SYNC : `miden_sync_v6__${clientId}`;
+        }
+        function pendingQueueKeyFor(clientId) {
+            return `mitrack_pending_queue_v1__${clientId || DEFAULT_CLIENT_ID}`;
         }
 
         const RPE_MATRIX = {
@@ -2276,7 +2413,17 @@
 
         function getAllLibraryItems() {
             const custom = typeof customLibrary !== 'undefined' && Array.isArray(customLibrary) ? customLibrary : [];
-            return [...custom, ...EXERCISE_LIBRARY_V3];
+            const remote = typeof remoteLibraryCache !== 'undefined' && Array.isArray(remoteLibraryCache) ? remoteLibraryCache : [];
+            const seen = new Set();
+            const merged = [];
+            [...custom, ...remote, ...EXERCISE_LIBRARY_V3].forEach(item => {
+                if (!item || !item.code) return;
+                const key = String(item.code).trim().toUpperCase();
+                if (seen.has(key)) return;
+                seen.add(key);
+                merged.push(item);
+            });
+            return merged;
         }
 
         function isLibraryMobilityItem(item) {
@@ -2948,6 +3095,11 @@
 
         // Exercise Library V3 & Coach Session Edit State
         let customLibrary = loadCustomLibrary();
+        let remoteLibraryCache = loadRemoteLibraryCache();
+        let pendingQueue = [];
+        let authSession = loadAuthSession();
+        let libSearchDebounceTimer = null;
+        let libActiveQuery = '';
         let addModalMode = 'LIBRARY';
         let swapTargetExId = null;
         let libSelectedCodes = new Set();
@@ -2958,6 +3110,197 @@
         let bulkDeleteArmedUntil = 0;
         let quickDeleteArmedId = null;
         let quickDeleteArmedUntil = 0;
+
+        function loadRemoteLibraryCache() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_REMOTE_LIB);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) return parsed;
+                    if (parsed && Array.isArray(parsed.library)) return parsed.library;
+                }
+            } catch (e) {}
+            return [];
+        }
+
+        function saveRemoteLibraryCache(list) {
+            try {
+                localStorage.setItem(STORAGE_KEY_REMOTE_LIB, JSON.stringify({
+                    updatedAt: Date.now(),
+                    library: Array.isArray(list) ? list : []
+                }));
+            } catch (e) {}
+        }
+
+        function loadPendingQueue(clientId = activeClientId) {
+            try {
+                const raw = localStorage.getItem(pendingQueueKeyFor(clientId));
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function savePendingQueue(queue = pendingQueue, clientId = activeClientId) {
+            try {
+                localStorage.setItem(pendingQueueKeyFor(clientId), JSON.stringify(Array.isArray(queue) ? queue : []));
+            } catch (e) {}
+        }
+
+        function enqueuePendingChange(changeType = 'workout_update', meta = {}) {
+            const week = getCurrentWeek ? getCurrentWeek() : null;
+            const entry = {
+                id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                type: changeType,
+                weekId: meta.weekId || (week && week.id) || appState.selectedWeekId || '',
+                weekNumber: meta.weekNumber || (week && week.weekNumber) || 1,
+                dayIndex: typeof meta.dayIndex === 'number' ? meta.dayIndex : (appState.selectedDayIndex || 0),
+                ts: Date.now()
+            };
+            pendingQueue.push(entry);
+            // Keep queue bounded so localStorage stays lean
+            if (pendingQueue.length > 200) pendingQueue = pendingQueue.slice(-200);
+            savePendingQueue(pendingQueue, activeClientId);
+        }
+
+        function loadAuthSession() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_AUTH);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (parsed && (parsed.token || parsed.isGuest)) return parsed;
+            } catch (e) {}
+            return null;
+        }
+
+        function saveAuthSession(session) {
+            authSession = session || null;
+            try {
+                if (authSession) localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(authSession));
+                else localStorage.removeItem(STORAGE_KEY_AUTH);
+            } catch (e) {}
+        }
+
+        function persistNavState(updateUrl = true) {
+            if (!appState || !Array.isArray(appState.weeks) || appState.weeks.length === 0) return;
+            const week = appState.weeks.find(w => w.id === appState.selectedWeekId) || appState.weeks[0];
+            const weekNum = Number(week.weekNumber) || (appState.weeks.indexOf(week) + 1) || 1;
+            const dayIdx = Math.max(0, Math.min((week.sessions || []).length - 1, Number(appState.selectedDayIndex) || 0));
+            appState.selectedWeekId = week.id;
+            appState.selectedDayIndex = dayIdx;
+            const session = (week.sessions && week.sessions[dayIdx]) || null;
+
+            const navPayload = {
+                activeProfileId: activeClientId,
+                activeWeekId: week.id,
+                activeWeek: weekNum,
+                activeDay: dayIdx + 1,
+                activeDayOrder: session ? (session.dayOrder || null) : null,
+                activeSessionId: session ? (session.id || null) : null,
+                updatedAt: Date.now()
+            };
+            try {
+                localStorage.setItem(STORAGE_KEY_NAV, JSON.stringify(navPayload));
+            } catch (e) {}
+
+            if (updateUrl && typeof window !== 'undefined' && window.history && typeof window.history.replaceState === 'function' && window.location) {
+                try {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('week', String(weekNum));
+                    url.searchParams.set('day', String(dayIdx + 1));
+                    window.history.replaceState(null, '', url.toString());
+                } catch (e) {}
+            }
+        }
+
+        function readUrlNavParams() {
+            try {
+                if (typeof window === 'undefined' || !window.location || !window.location.search) return null;
+                const sp = new URLSearchParams(window.location.search);
+                const wRaw = sp.get('week');
+                const dRaw = sp.get('day');
+                const wNum = wRaw ? parseInt(wRaw, 10) : NaN;
+                const dNum = dRaw ? parseInt(dRaw, 10) : NaN;
+                if (!isNaN(wNum) || !isNaN(dNum)) {
+                    return {
+                        weekNumber: !isNaN(wNum) && wNum > 0 ? wNum : null,
+                        dayNumber: !isNaN(dNum) && dNum > 0 ? dNum : null
+                    };
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        function restoreNavState(state, clientId, opts = {}) {
+            if (!state || !Array.isArray(state.weeks) || state.weeks.length === 0) return;
+            const urlNav = opts.preferUrl === false ? null : readUrlNavParams();
+            let storedNav = null;
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_NAV);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && (!parsed.activeProfileId || parsed.activeProfileId === clientId)) {
+                        storedNav = parsed;
+                    }
+                }
+            } catch (e) {}
+
+            let targetWeek = null;
+            if (urlNav && urlNav.weekNumber) {
+                targetWeek = state.weeks.find(w => Number(w.weekNumber) === urlNav.weekNumber) || state.weeks[urlNav.weekNumber - 1];
+            }
+            if (!targetWeek && storedNav) {
+                targetWeek = state.weeks.find(w => w.id === storedNav.activeWeekId) ||
+                    state.weeks.find(w => Number(w.weekNumber) === Number(storedNav.activeWeek));
+            }
+            if (!targetWeek) {
+                targetWeek = state.weeks.find(w => w.id === state.selectedWeekId) || state.weeks[0];
+            }
+
+            state.selectedWeekId = targetWeek.id;
+            const sessions = targetWeek.sessions || [];
+            let dayIdx = Math.max(0, Number(state.selectedDayIndex) || 0);
+
+            if (urlNav && urlNav.dayNumber) {
+                dayIdx = urlNav.dayNumber - 1;
+            } else if (storedNav) {
+                const byId = storedNav.activeSessionId ? sessions.findIndex(s => s.id === storedNav.activeSessionId) : -1;
+                const byOrder = storedNav.activeDayOrder ? sessions.findIndex(s => s.dayOrder === storedNav.activeDayOrder) : -1;
+                if (byId >= 0) dayIdx = byId;
+                else if (byOrder >= 0) dayIdx = byOrder;
+                else if (Number(storedNav.activeDay) > 0) dayIdx = Number(storedNav.activeDay) - 1;
+            }
+            state.selectedDayIndex = Math.max(0, Math.min(Math.max(0, sessions.length - 1), dayIdx));
+        }
+
+        function resolveNavAfterWeeksReplace(state, prevSnap) {
+            if (!state || !Array.isArray(state.weeks) || state.weeks.length === 0) return;
+            let matchedWeek = state.weeks.find(w => w.id === prevSnap.weekId);
+            if (!matchedWeek && prevSnap.weekNumber != null) {
+                matchedWeek = state.weeks.find(w => Number(w.weekNumber) === Number(prevSnap.weekNumber));
+            }
+            if (!matchedWeek && typeof prevSnap.weekIndex === 'number') {
+                matchedWeek = state.weeks[Math.max(0, Math.min(state.weeks.length - 1, prevSnap.weekIndex))];
+            }
+            if (!matchedWeek) matchedWeek = state.weeks[0];
+
+            state.selectedWeekId = matchedWeek.id;
+            const sessions = matchedWeek.sessions || [];
+            if (sessions.length === 0) {
+                state.selectedDayIndex = 0;
+                return;
+            }
+
+            let matchedDayIdx = prevSnap.sessionId ? sessions.findIndex(s => s.id === prevSnap.sessionId) : -1;
+            if (matchedDayIdx < 0 && prevSnap.dayOrder != null) {
+                matchedDayIdx = sessions.findIndex(s => s.dayOrder === prevSnap.dayOrder);
+            }
+            if (matchedDayIdx < 0) {
+                matchedDayIdx = Math.max(0, Math.min(sessions.length - 1, Number(prevSnap.dayIndex) || 0));
+            }
+            state.selectedDayIndex = matchedDayIdx;
+        }
 
         function safeStorageRemove(key) {
             try {
@@ -3163,10 +3506,11 @@
             } catch (e) {}
         }
 
-        function saveState(markDirty = true) {
+        function saveState(markDirty = true, changeType = 'workout_update') {
             if (markDirty) {
                 appState.updatedAtMs = Date.now();
                 syncConfig.dirtySync = true;
+                enqueuePendingChange(changeType);
                 saveSyncConfigStorage();
             }
             writeClientState(activeClientId, appState);
@@ -3177,7 +3521,7 @@
             const isDefault = clientId === DEFAULT_CLIENT_ID;
             let cfg = {
                 webAppUrl: isDefault ? DEFAULT_WEB_APP_URL : '',
-                autoSync: true,
+                autoSync: false,
                 lastSyncedAt: '',
                 dirtySync: false,
                 programTab: '',
@@ -3213,15 +3557,25 @@
         }
 
         function buildSyncPullUrl(cfg, clientId, extraParams) {
-            const pairs = [`action=SYNC_PULL`];
-            Object.keys(extraParams || {}).forEach(k => {
-                if (extraParams[k] !== undefined && extraParams[k] !== null && extraParams[k] !== '') {
-                    pairs.push(`${safeEncode(k)}=${safeEncode(extraParams[k])}`);
-                }
-            });
+            const opts = Object.assign({
+                action: 'SYNC_PULL',
+                clientId,
+                defaultClientId: DEFAULT_CLIENT_ID,
+                programTab: cfg.programTab || '',
+                targetTab: cfg.targetTab || '',
+                token: (authSession && authSession.token) || '',
+                sheetId: (authSession && authSession.client_sheet_id) || ''
+            }, extraParams || {});
+            if (API && typeof API.buildPullUrl === 'function') {
+                return API.buildPullUrl(cfg.webAppUrl, opts);
+            }
+            const pairs = [`action=${safeEncode(opts.action)}`];
+            if (opts.source) pairs.push(`source=${safeEncode(opts.source)}`);
             if (clientId !== DEFAULT_CLIENT_ID) pairs.push(`client=${safeEncode(clientId)}`);
-            if (cfg.programTab) pairs.push(`programTab=${safeEncode(cfg.programTab)}`);
-            if (cfg.targetTab) pairs.push(`targetTab=${safeEncode(cfg.targetTab)}`);
+            if (opts.programTab) pairs.push(`programTab=${safeEncode(opts.programTab)}`);
+            if (opts.targetTab) pairs.push(`targetTab=${safeEncode(opts.targetTab)}`);
+            if (opts.token) pairs.push(`token=${safeEncode(opts.token)}`);
+            if (opts.sheetId) pairs.push(`sheetId=${safeEncode(opts.sheetId)}`);
             const base = String(cfg.webAppUrl || '').trim();
             return `${base}${base.includes('?') ? '&' : '?'}${pairs.join('&')}`;
         }
@@ -3240,6 +3594,21 @@
 
         async function ensureBridgeReadyForClient(cfg, clientId) {
             if (isBridgeVerifiedFor(cfg, clientId)) return { ok: true };
+            if (API && typeof API.verifyBridge === 'function') {
+                const check = await API.verifyBridge({
+                    webAppUrl: cfg.webAppUrl,
+                    clientId,
+                    defaultClientId: DEFAULT_CLIENT_ID,
+                    programTab: cfg.programTab || '',
+                    targetTab: cfg.targetTab || '',
+                    token: (authSession && authSession.token) || '',
+                    sheetId: (authSession && authSession.client_sheet_id) || ''
+                });
+                if (check.ok && check.result) {
+                    validatePullForClient(check.result, cfg, clientId);
+                }
+                return check;
+            }
             try {
                 const res = await fetch(buildSyncPullUrl(cfg, clientId));
                 const result = await res.json();
@@ -3250,15 +3619,11 @@
             }
         }
 
+        // Batch Sync mode: mutations only write locally (Optimistic UI) and queue dirty state.
+        // No API call fires after each set — push happens on "Complete Workout & Sync" or manual Sync.
         function scheduleAutoSync() {
-            if (!syncConfig.autoSync || !syncConfig.webAppUrl) return;
-            const scheduledClientId = activeClientId;
             clearTimeout(autoSyncTimer);
-            autoSyncTimer = setTimeout(() => {
-                if (scheduledClientId === activeClientId && navigator.onLine !== false) {
-                    syncPushToSheets(false);
-                }
-            }, 1200);
+            updateSyncStatusUI();
         }
 
         function showToast(msg) {
@@ -3598,6 +3963,8 @@
 
             appState = loadClientState(activeClientId);
             syncConfig = loadSyncConfig(activeClientId);
+            pendingQueue = loadPendingQueue(activeClientId);
+            persistNavState(true);
 
             switchTab(appState.activeTab || 'TRAINEE');
             closeClientModal();
@@ -3695,6 +4062,7 @@
             quickDeleteArmedId = null;
             appState.selectedWeekId = weekId;
             appState.selectedDayIndex = 0;
+            persistNavState(true);
             saveState(false);
             renderAll();
         }
@@ -3705,8 +4073,16 @@
             bulkDeleteArmedUntil = 0;
             quickDeleteArmedId = null;
             appState.selectedDayIndex = dayIdx;
+            persistNavState(true);
             saveState(false);
             renderAll();
+        }
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('popstate', () => {
+                restoreNavState(appState, activeClientId, { preferUrl: true });
+                renderAll();
+            });
         }
 
         function renderActiveSession() {
@@ -3996,7 +4372,8 @@
             appState.selectedDayIndex = satIdx >= 0 ? satIdx : 0;
 
             closeSaturdayModal();
-            saveState(true);
+            persistNavState(true);
+            saveState(true, 'add_saturday');
             renderAll();
             showToast(`Added ${dayShort}: ${title}`);
             scheduleAutoSync();
@@ -4009,7 +4386,8 @@
             if (appState.selectedDayIndex >= week.sessions.length) {
                 appState.selectedDayIndex = Math.max(0, week.sessions.length - 1);
             }
-            saveState(true);
+            persistNavState(true);
+            saveState(true, 'remove_saturday');
             renderAll();
             showToast(`Removed ${removed.dayShort} session`);
             scheduleAutoSync();
@@ -4485,6 +4863,48 @@
                 }
                 return true;
             });
+        }
+
+        function handleLibrarySearchInput(val) {
+            libActiveQuery = String(val || '');
+            clearTimeout(libSearchDebounceTimer);
+            libSearchDebounceTimer = setTimeout(() => {
+                renderLibraryPicker();
+                // Non-blocking remote refresh when online & Web App URL is configured
+                if (syncConfig && syncConfig.webAppUrl && navigator.onLine !== false && libActiveQuery.trim().length >= 2) {
+                    refreshRemoteLibraryInBackground(libActiveQuery.trim());
+                }
+            }, 350);
+        }
+
+        async function refreshRemoteLibraryInBackground(query) {
+            if (!API || typeof API.fetchExerciseLibrary !== 'function') return;
+            if (!syncConfig || !syncConfig.webAppUrl || navigator.onLine === false) return;
+            try {
+                const res = await API.fetchExerciseLibrary({
+                    webAppUrl: syncConfig.webAppUrl,
+                    token: (authSession && authSession.token) || '',
+                    sheetId: (authSession && authSession.client_sheet_id) || '',
+                    query: query || ''
+                });
+                if (res && res.ok && Array.isArray(res.library) && res.library.length > 0) {
+                    if (query) {
+                        const byCode = new Map(remoteLibraryCache.map(i => [String(i.code || '').toUpperCase(), i]));
+                        res.library.forEach(item => {
+                            if (item && item.code) byCode.set(String(item.code).toUpperCase(), item);
+                        });
+                        remoteLibraryCache = Array.from(byCode.values());
+                    } else {
+                        remoteLibraryCache = res.library;
+                    }
+                    saveRemoteLibraryCache(remoteLibraryCache);
+                    populateExerciseDatalist();
+                    const modal = document.getElementById('addExerciseModal');
+                    if (modal && !modal.classList.contains('hidden') && addModalMode === 'LIBRARY') {
+                        renderLibraryPicker();
+                    }
+                }
+            } catch (e) {}
         }
 
         function renderLibraryPicker() {
@@ -4991,7 +5411,7 @@
                 const doneEx = s.exercises.filter(ex => ex.logs && ex.logs.length > 0 && ex.logs.every(l => l.done)).length;
                 const isCustomSat = !!s.isCustomSaturday || s.dayOrder === 6;
                 return `
-                    <div onclick="appState.selectedDayIndex = ${idx}; switchTab('TRAINEE')" class="planner-session-row">
+                    <div onclick="appState.selectedDayIndex = ${idx}; persistNavState(true); switchTab('TRAINEE')" class="planner-session-row">
                         <div class="min-w-0" style="flex:1;">
                             <p style="margin:0;font-size:11px;font-weight:800;color:var(--tan);">${escapeHtml(s.dayShort)}</p>
                             <p style="margin:2px 0 0;font-size:14px;font-weight:800;color:var(--mocha);">${escapeHtml(s.title)}</p>
@@ -5032,7 +5452,8 @@
             appState.weeks.push(cloned);
             appState.selectedWeekId = cloned.id;
             appState.selectedDayIndex = 0;
-            saveState(true);
+            persistNavState(true);
+            saveState(true, 'clone_week');
             renderAll();
             showToast(`Cloned to Week ${nextNum} (+2.5kg)!`);
             scheduleAutoSync();
@@ -5213,13 +5634,34 @@
         }
 
         // =========================================================================
-        // 11. MULTI-CLIENT 2-WAY GOOGLE SHEETS SYNC, SMART SCANNER & JSON BACKUP
+        // 11. MULTI-CLIENT 2-WAY GOOGLE SHEETS SYNC, SMART SCANNER & BACKUP
         // =========================================================================
         function updateSyncStatusUI() {
             const dot = document.getElementById('syncDot');
             const headerLabel = document.getElementById('headerSyncLabel');
             const statusText = document.getElementById('lastSyncStatusText');
+            const badge = document.getElementById('pendingSyncBadge');
+            const completeBtn = document.getElementById('completeAndSyncBtn');
+            const completeLabel = document.getElementById('completeAndSyncLabel');
             const isOnline = navigator.onLine !== false;
+            const pendingCount = Array.isArray(pendingQueue) ? pendingQueue.length : 0;
+            const isDirty = pendingCount > 0 || !!syncConfig.dirtySync;
+
+            if (badge) {
+                if (isDirty) {
+                    badge.textContent = pendingCount > 0 ? String(pendingCount) : '•';
+                    badge.classList.remove('hidden');
+                } else {
+                    badge.classList.add('hidden');
+                }
+            }
+
+            if (completeBtn && completeLabel) {
+                completeBtn.classList.toggle('is-dirty', isDirty);
+                completeLabel.textContent = isDirty
+                    ? `Complete Workout & Sync (${pendingCount > 0 ? pendingCount : 'pending'})`
+                    : 'Complete Workout & Sync';
+            }
 
             if (!isOnline) {
                 dot.className = 'sync-dot offline';
@@ -5227,8 +5669,8 @@
                 if (!syncConfig.webAppUrl) {
                     statusText.textContent = 'Offline • Data safely stored on device';
                 } else {
-                    statusText.textContent = syncConfig.dirtySync
-                        ? 'Offline • Changes saved locally, pending auto-sync'
+                    statusText.textContent = isDirty
+                        ? `Offline • ${pendingCount || 1} pending change(s) queued`
                         : 'Offline • Gym offline mode';
                 }
                 return;
@@ -5238,10 +5680,12 @@
                 dot.className = 'sync-dot pending';
                 headerLabel.textContent = 'Local';
                 statusText.textContent = 'Saved on device only (Sheet not connected)';
-            } else if (syncConfig.dirtySync) {
+            } else if (isDirty) {
                 dot.className = 'sync-dot pending';
-                headerLabel.textContent = 'Pending';
-                statusText.textContent = 'Unsynced changes pending upload to Sheet...';
+                headerLabel.textContent = 'Sync';
+                statusText.textContent = pendingCount > 0
+                    ? `${pendingCount} unsynced change(s) ready for Batch Sync`
+                    : 'Unsynced changes pending Batch Sync';
             } else {
                 dot.className = 'sync-dot';
                 headerLabel.textContent = 'Sheets';
@@ -5253,9 +5697,7 @@
 
         window.addEventListener('online', () => {
             updateSyncStatusUI();
-            if (syncConfig.dirtySync && syncConfig.autoSync && syncConfig.webAppUrl) {
-                syncPushToSheets(false);
-            }
+            refreshRemoteLibraryInBackground('');
         });
         window.addEventListener('offline', updateSyncStatusUI);
 
@@ -5277,6 +5719,7 @@
             if (preserveEl) {
                 preserveEl.textContent = `Keep logged sets, Saturday & ${clientName()}'s added exercises`;
             }
+            applyAuthRoleUI();
         }
 
         function openSheetSyncModal() {
@@ -5342,7 +5785,24 @@
             return rows;
         }
 
-        async function syncPushSnapshot(cId, cName, stateSnap, cfgSnap, notifyUser) {
+        function snapshotActiveNav() {
+            const weeks = (appState && appState.weeks) || [];
+            const weekIdx = Math.max(0, weeks.findIndex(w => w.id === appState.selectedWeekId));
+            const week = weeks[weekIdx] || null;
+            const sessions = (week && week.sessions) || [];
+            const dayIdx = Math.max(0, Math.min(Math.max(0, sessions.length - 1), Number(appState.selectedDayIndex) || 0));
+            const session = sessions[dayIdx] || null;
+            return {
+                weekId: week ? week.id : appState.selectedWeekId,
+                weekNumber: week ? week.weekNumber : null,
+                weekIndex: weekIdx,
+                dayIndex: dayIdx,
+                dayOrder: session ? (session.dayOrder || null) : null,
+                sessionId: session ? (session.id || null) : null
+            };
+        }
+
+        async function syncPushSnapshot(cId, cName, stateSnap, cfgSnap, notifyUser, queueSnap) {
             if (!cfgSnap || !cfgSnap.webAppUrl) {
                 if (notifyUser) showToast('Client is in local-only mode (no Web App URL)');
                 return false;
@@ -5356,47 +5816,94 @@
                 }
                 return false;
             }
+            const navSnap = cId === activeClientId ? snapshotActiveNav() : null;
+            const qToSend = Array.isArray(queueSnap) ? queueSnap : (cId === activeClientId ? pendingQueue.slice() : []);
             try {
-                if (notifyUser) showToast(`Syncing ${cName} data to Google Sheets...`);
-                const payload = {
-                    clientId: cId,
-                    clientName: cName,
-                    appState: stateSnap,
-                    flatLogs: buildFlatWorkoutLogs(stateSnap, cName)
-                };
-                await fetch(cfgSnap.webAppUrl, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify(payload)
-                });
+                if (notifyUser) showToast(`Batch syncing ${cName} (${qToSend.length || 1} update${qToSend.length > 1 ? 's' : ''})...`);
+                const flatLogs = buildFlatWorkoutLogs(stateSnap, cName);
+                const token = (authSession && authSession.token) || '';
+                const sheetId = (authSession && authSession.client_sheet_id) || '';
+
+                if (API && typeof API.pushBatchSync === 'function') {
+                    const resp = await API.pushBatchSync({
+                        webAppUrl: cfgSnap.webAppUrl,
+                        clientId: cId,
+                        clientName: cName,
+                        appState: stateSnap,
+                        flatLogs,
+                        pendingQueue: qToSend,
+                        token,
+                        sheetId
+                    });
+                    if (resp && resp.status === 'error') {
+                        if (notifyUser) showToast('⚠️ ' + (resp.message || 'Sync error'));
+                        return false;
+                    }
+                } else {
+                    const payload = {
+                        action: 'BATCH_SYNC',
+                        clientId: cId,
+                        clientName: cName,
+                        appState: stateSnap,
+                        flatLogs,
+                        pendingQueue: qToSend,
+                        token,
+                        client_sheet_id: sheetId
+                    };
+                    await fetch(cfgSnap.webAppUrl, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify(payload)
+                    });
+                }
+
                 const syncedTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
                 if (cId === activeClientId) {
-                    syncConfig.dirtySync = false;
+                    const sentIds = new Set(qToSend.map(item => item && item.id).filter(Boolean));
+                    if (sentIds.size > 0) {
+                        pendingQueue = pendingQueue.filter(item => !item || !sentIds.has(item.id));
+                    } else {
+                        pendingQueue = [];
+                    }
+                    savePendingQueue(pendingQueue, cId);
+                    syncConfig.dirtySync = pendingQueue.length > 0;
                     syncConfig.lastSyncedAt = syncedTime;
                     if (cfgSnap.bridgeVerifiedUrl) syncConfig.bridgeVerifiedUrl = cfgSnap.bridgeVerifiedUrl;
                     saveSyncConfigStorage(syncConfig, cId);
+                    // Preserve activeWeek & activeDay strictly after sync completes
+                    if (navSnap) {
+                        resolveNavAfterWeeksReplace(appState, navSnap);
+                        persistNavState(true);
+                    }
                     updateSyncStatusUI();
                 } else {
                     cfgSnap.dirtySync = false;
                     cfgSnap.lastSyncedAt = syncedTime;
                     saveSyncConfigStorage(cfgSnap, cId);
                 }
-                if (notifyUser) showToast('✅ Synced data to Google Sheets!');
+                if (notifyUser) showToast('✅ Batch synced to Google Sheets!');
                 return true;
             } catch (e) {
                 if (cId === activeClientId) updateSyncStatusUI();
-                if (notifyUser) showToast('⚠️ Could not push to Sheet — kept safely on device');
+                if (notifyUser) showToast('⚠️ Could not push to Sheet — changes remain queued safely on device');
                 return false;
             }
         }
 
+        async function batchSyncToSheets(notifyUser = true) {
+            return syncPushSnapshot(activeClientId, clientName(), appState, syncConfig, notifyUser, pendingQueue.slice());
+        }
+
         async function syncPushToSheets(notifyUser) {
-            return syncPushSnapshot(activeClientId, clientName(), appState, syncConfig, notifyUser);
+            return batchSyncToSheets(notifyUser);
         }
 
         function applyRemoteSyncResult(result) {
             if (!result || result.status !== 'ok') return false;
+            // CRITICAL: snapshot active week/day BEFORE replacing or merging weeks
+            const prevNav = snapshotActiveNav();
+
             let remoteWeeks = null;
             if (result.appState && Array.isArray(result.appState.weeks) && result.appState.weeks.length > 0) {
                 remoteWeeks = sanitizeWeeksData(result.appState.weeks);
@@ -5406,10 +5913,7 @@
 
             if (remoteWeeks && remoteWeeks.length > 0) {
                 appState.weeks = mergeCompletedLogs(remoteWeeks, appState.weeks);
-                if (!appState.weeks.some(w => w.id === appState.selectedWeekId)) {
-                    appState.selectedWeekId = appState.weeks[0].id;
-                    appState.selectedDayIndex = 0;
-                }
+                resolveNavAfterWeeksReplace(appState, prevNav);
             }
 
             if (result.scannedAnchors) {
@@ -5433,6 +5937,7 @@
             }
 
             recomputeAllAnchorStats(appState);
+            persistNavState(true);
             saveState(false);
             renderAll();
             return true;
@@ -5447,8 +5952,17 @@
             const reqCfg = Object.assign({}, syncConfig);
             try {
                 showToast(`Pulling ${clientName()}'s data from Google Sheets...`);
-                const res = await fetch(buildSyncPullUrl(reqCfg, reqClientId));
-                const result = await res.json();
+                const result = (API && typeof API.pullSync === 'function')
+                    ? await API.pullSync({
+                        webAppUrl: reqCfg.webAppUrl,
+                        clientId: reqClientId,
+                        defaultClientId: DEFAULT_CLIENT_ID,
+                        programTab: reqCfg.programTab || '',
+                        targetTab: reqCfg.targetTab || '',
+                        token: (authSession && authSession.token) || '',
+                        sheetId: (authSession && authSession.client_sheet_id) || ''
+                    })
+                    : await (await fetch(buildSyncPullUrl(reqCfg, reqClientId))).json();
                 if (reqClientId !== activeClientId) return;
                 if (result.status === 'ok') {
                     if (!validatePullForClient(result, reqCfg, reqClientId)) {
@@ -5460,7 +5974,7 @@
                     syncConfig.lastSyncedAt = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
                     saveSyncConfigStorage();
                     updateSyncStatusUI();
-                    showToast('✅ Updated program & preserved logged sets!');
+                    showToast('✅ Updated program & preserved active day!');
                 } else {
                     showToast('⚠️ ' + (result.message || 'Could not read remote data'));
                 }
@@ -5476,12 +5990,21 @@
             }
             try {
                 if (syncConfig.dirtySync && syncConfig.autoSync) {
-                    await syncPushToSheets(false);
+                    await batchSyncToSheets(false);
                     if (reqClientId !== activeClientId) return;
                 }
                 const reqCfg = Object.assign({}, syncConfig);
-                const res = await fetch(buildSyncPullUrl(reqCfg, reqClientId));
-                const result = await res.json();
+                const result = (API && typeof API.pullSync === 'function')
+                    ? await API.pullSync({
+                        webAppUrl: reqCfg.webAppUrl,
+                        clientId: reqClientId,
+                        defaultClientId: DEFAULT_CLIENT_ID,
+                        programTab: reqCfg.programTab || '',
+                        targetTab: reqCfg.targetTab || '',
+                        token: (authSession && authSession.token) || '',
+                        sheetId: (authSession && authSession.client_sheet_id) || ''
+                    })
+                    : await (await fetch(buildSyncPullUrl(reqCfg, reqClientId))).json();
                 if (reqClientId !== activeClientId) return;
                 if (result.status === 'ok' && validatePullForClient(result, reqCfg, reqClientId)) {
                     syncConfig.bridgeVerifiedUrl = reqCfg.bridgeVerifiedUrl;
@@ -5509,8 +6032,18 @@
             const tabLabel = reqCfg.programTab || 'Macro 3 - 2026';
             try {
                 showToast(`Smart scanning tab "${tabLabel}"...`);
-                const res = await fetch(buildSyncPullUrl(reqCfg, reqClientId, { source: 'macro_sheet' }));
-                const result = await res.json();
+                const result = (API && typeof API.pullSync === 'function')
+                    ? await API.pullSync({
+                        webAppUrl: reqCfg.webAppUrl,
+                        clientId: reqClientId,
+                        defaultClientId: DEFAULT_CLIENT_ID,
+                        source: 'macro_sheet',
+                        programTab: reqCfg.programTab || '',
+                        targetTab: reqCfg.targetTab || '',
+                        token: (authSession && authSession.token) || '',
+                        sheetId: (authSession && authSession.client_sheet_id) || ''
+                    })
+                    : await (await fetch(buildSyncPullUrl(reqCfg, reqClientId, { source: 'macro_sheet' }))).json();
                 if (reqClientId !== activeClientId) return;
                 if (!validatePullForClient(result, reqCfg, reqClientId)) {
                     showToast('⚠️ Apps Script lacks multi-client support — update Code.gs and Deploy New version!');
@@ -5592,6 +6125,7 @@
 
         function applyScannedWeeks() {
             if (!scannedWeeksDraft || scannedWeeksDraft.length === 0) return;
+            const prevNav = snapshotActiveNav();
             const filteredWeeks = [];
             scannedWeeksDraft.forEach(w => {
                 const sessions = [];
@@ -5615,10 +6149,7 @@
 
             const preserveLogs = document.getElementById('preserveLogsCheckbox').checked;
             appState.weeks = preserveLogs ? mergeCompletedLogs(filteredWeeks, appState.weeks) : filteredWeeks;
-            if (!appState.weeks.some(w => w.id === appState.selectedWeekId)) {
-                appState.selectedWeekId = appState.weeks[0].id;
-                appState.selectedDayIndex = 0;
-            }
+            resolveNavAfterWeeksReplace(appState, prevNav);
 
             if (scannedAnchorsDraft) {
                 Object.keys(scannedAnchorsDraft).forEach(lift => {
@@ -5632,7 +6163,8 @@
             }
             recomputeAllAnchorStats(appState);
 
-            saveState(true);
+            persistNavState(true);
+            saveState(true, 'smart_scan_apply');
             renderAll();
             document.getElementById('smartScanPreviewBox').classList.add('hidden');
             closeSheetSyncModal();
@@ -5664,7 +6196,8 @@
                     }
                     parsed.weeks = sanitizeWeeksData(parsed.weeks);
                     appState = finalizeLoadedState(parsed);
-                    saveState(true);
+                    persistNavState(true);
+                    saveState(true, 'import_backup');
                     renderAll();
                     closeSheetSyncModal();
                     showToast(`✅ Restored backup data for ${clientName()}!`);
@@ -5677,13 +6210,147 @@
         }
 
         // =========================================================================
+        // 11b. AUTH LOGIN / ROLE UI / LOGOUT (COACH & CLIENT)
+        // =========================================================================
+        function showAuthOverlay(show) {
+            const overlay = document.getElementById('authLoginOverlay');
+            if (!overlay) return;
+            overlay.classList.toggle('hidden', !show);
+            const errEl = document.getElementById('authErrorText');
+            if (show && errEl) errEl.classList.add('hidden');
+        }
+
+        function applyAuthRoleUI() {
+            const switcher = document.getElementById('clientSwitcherBtn');
+            const summaryEl = document.getElementById('authSessionSummary');
+            const logoutBtn = document.getElementById('authLogoutBtn');
+
+            const isClientRole = !!(authSession && !authSession.isGuest && String(authSession.role || '').toUpperCase() === 'CLIENT');
+            if (switcher) switcher.classList.toggle('hidden', isClientRole);
+
+            if (summaryEl) {
+                if (!authSession) {
+                    summaryEl.textContent = 'Not signed in';
+                } else if (authSession.isGuest) {
+                    summaryEl.textContent = 'Offline Guest (Local Device)';
+                } else {
+                    const roleTag = String(authSession.role || 'CLIENT').toUpperCase();
+                    summaryEl.textContent = `${authSession.username || authSession.user_id || 'User'} • ${roleTag}`;
+                }
+            }
+            if (logoutBtn) {
+                logoutBtn.textContent = (authSession && !authSession.isGuest) ? 'Sign Out' : 'Sign In';
+            }
+        }
+
+        async function handleAuthLoginSubmit(event) {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault();
+            const userInput = document.getElementById('authUsernameInput');
+            const passInput = document.getElementById('authPasswordInput');
+            const errEl = document.getElementById('authErrorText');
+            const submitBtn = document.getElementById('authSubmitBtn');
+
+            const username = userInput ? userInput.value.trim() : '';
+            const password = passInput ? passInput.value : '';
+            if (!username || !password) {
+                if (errEl) {
+                    errEl.textContent = 'Please enter both username and password.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            if (errEl) errEl.classList.add('hidden');
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Signing in...';
+            }
+
+            const webAppUrl = (syncConfig && syncConfig.webAppUrl) || DEFAULT_WEB_APP_URL;
+            const res = (API && typeof API.login === 'function')
+                ? await API.login({ webAppUrl, username, password })
+                : { ok: false, message: 'API service unavailable.' };
+
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Sign In';
+            }
+
+            if (!res || !res.ok) {
+                if (errEl) {
+                    errEl.textContent = (res && res.message) || 'Invalid username or password.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            saveAuthSession({
+                token: res.token,
+                user_id: res.user_id,
+                username: res.username || username,
+                role: res.role,
+                client_sheet_id: res.client_sheet_id || '',
+                isGuest: false,
+                loggedInAt: Date.now()
+            });
+            if (passInput) passInput.value = '';
+            showAuthOverlay(false);
+            applyAuthRoleUI();
+            showToast(`Welcome ${res.username || username} (${res.role})!`);
+
+            if (navigator.onLine !== false) {
+                refreshRemoteLibraryInBackground('');
+                await pullRemoteOnLoadOrSwitch(activeClientId);
+            }
+        }
+
+        function continueOfflineGuest() {
+            saveAuthSession({
+                token: '',
+                user_id: 'guest',
+                username: 'Offline Guest',
+                role: 'COACH',
+                client_sheet_id: '',
+                isGuest: true,
+                loggedInAt: Date.now()
+            });
+            showAuthOverlay(false);
+            applyAuthRoleUI();
+            showToast('Using offline local mode');
+        }
+
+        function logoutAuthSession() {
+            saveAuthSession(null);
+            closeSheetSyncModal();
+            applyAuthRoleUI();
+            showAuthOverlay(true);
+            showToast('Signed out');
+        }
+
+        // =========================================================================
         // 12. APP INITIALIZATION
         // =========================================================================
         window.onload = async function () {
+            pendingQueue = loadPendingQueue(activeClientId);
+            restoreNavState(appState, activeClientId, { preferUrl: true });
+            persistNavState(true);
             populateExerciseDatalist();
             safeStorageRemove('miden_rest_timer_v1');
+            applyAuthRoleUI();
             switchTab(appState.activeTab || 'TRAINEE');
-            await pullRemoteOnLoadOrSwitch(activeClientId);
+
+            if (!authSession) {
+                showAuthOverlay(true);
+            } else {
+                showAuthOverlay(false);
+            }
+
+            if (navigator.onLine !== false && syncConfig.webAppUrl) {
+                refreshRemoteLibraryInBackground('');
+                if (syncConfig.autoSync) {
+                    await pullRemoteOnLoadOrSwitch(activeClientId);
+                }
+            }
         };
     </script>
 </body>
