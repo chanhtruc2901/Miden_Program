@@ -3518,6 +3518,9 @@
         }
 
         function loadSyncConfig(clientId = activeClientId) {
+            const legacyWebAppUrls = [
+                'https://script.google.com/macros/s/AKfycbykzXtiPE0jxjnK4u5PBspD6Q0aTDtusoWdbnyegPtz3RFf45c8e-othoS3kP_FryBO/exec'
+            ];
             const isDefault = clientId === DEFAULT_CLIENT_ID;
             let cfg = {
                 webAppUrl: isDefault ? DEFAULT_WEB_APP_URL : '',
@@ -3539,7 +3542,11 @@
                     }
                 }
             } catch (e) {}
-            if (isDefault && !explicitDisabled && (!cfg.webAppUrl || !cfg.webAppUrl.trim())) {
+            const trimmedUrl = String(cfg.webAppUrl || '').trim();
+            if (legacyWebAppUrls.indexOf(trimmedUrl) !== -1) {
+                cfg.webAppUrl = DEFAULT_WEB_APP_URL;
+                cfg.bridgeVerifiedUrl = '';
+            } else if (isDefault && !explicitDisabled && !trimmedUrl) {
                 cfg.webAppUrl = DEFAULT_WEB_APP_URL;
             }
             try { localStorage.setItem(syncKeyFor(clientId), JSON.stringify(cfg)); } catch (e) {}

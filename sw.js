@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mitrack-pwa-v8.0';
+const CACHE_NAME = 'mitrack-pwa-v8.1';
 const PRECACHE_URLS = [
   './',
   './index.html',
