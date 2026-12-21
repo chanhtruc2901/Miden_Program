@@ -26,6 +26,8 @@ const DEFAULT_CLIENT_ID = 'be-mi';
 const CLIENTS_DB_SHEET = 'App_Clients_DB';
 const USERS_AUTH_SHEET = 'Users_Auth';
 const EXERCISE_LIB_SHEET = 'Thu_Vien_Bai_Tap';
+const EXTERNAL_LIBRARY_SHEET_ID = '1JCG9WVhuVtt-XWa5XVJNAdi9NPuNhLR3yVw2ZlKOaUs';
+const EXTERNAL_LIBRARY_TAB = 'Exercise_Library_V3';
 const AUTH_SECRET_PROP = 'MITRACK_AUTH_SECRET';
 const AUTH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 ngày
 const CELL_CHUNK_SIZE = 45000;
@@ -240,24 +242,54 @@ function setupUsersAuthSheet() {
   }
 }
 
-function scanExerciseLibrarySheet(ss, query) {
-  let sheet = ss.getSheetByName(EXERCISE_LIB_SHEET);
-  if (!sheet) {
-    const sheets = ss.getSheets();
-    for (let i = 0; i < sheets.length; i++) {
-      const sName = sheets[i].getName().toLowerCase();
-      if (sName.indexOf('thu_vien_bai_tap') !== -1 || sName.indexOf('library') !== -1) {
-        sheet = sheets[i];
-        break;
-      }
+function findLibrarySheetInSpreadsheet(ss) {
+  if (!ss) return null;
+  let sheet = ss.getSheetByName(EXTERNAL_LIBRARY_TAB) || ss.getSheetByName(EXERCISE_LIB_SHEET);
+  if (sheet) return sheet;
+  const sheets = ss.getSheets();
+  for (let i = 0; i < sheets.length; i++) {
+    const sName = sheets[i].getName().toLowerCase();
+    if (
+      sName.indexOf('exercise_library') !== -1 ||
+      sName.indexOf('thu_vien_bai_tap') !== -1 ||
+      sName.indexOf('library') !== -1
+    ) {
+      return sheets[i];
     }
   }
-  if (!sheet) return { library: [], found: false };
+  return null;
+}
+
+function scanExerciseLibrarySheet(ss, query) {
+  let sheet = findLibrarySheetInSpreadsheet(ss);
+  let sourceSpreadsheetId = '';
+  if (!sheet) {
+    try {
+      const extSs = SpreadsheetApp.openById(EXTERNAL_LIBRARY_SHEET_ID);
+      sheet = findLibrarySheetInSpreadsheet(extSs);
+      if (sheet) sourceSpreadsheetId = EXTERNAL_LIBRARY_SHEET_ID;
+    } catch (e) {}
+  }
+  if (!sheet) return { library: [], found: false, sourceSpreadsheetId: '' };
 
   const rows = sheet.getDataRange().getDisplayValues();
-  if (!rows || rows.length < 2) return { library: [], found: true };
+  if (!rows || rows.length < 2) return { library: [], found: true, sourceSpreadsheetId: sourceSpreadsheetId };
 
-  const headers = rows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+  // Auto-detect header row (handles Row 4 in Exercise_Library_V3 as well as Row 1 in flat sheets)
+  let headerRowIdx = 0;
+  const scanLimit = Math.min(15, rows.length);
+  for (let r = 0; r < scanLimit; r++) {
+    const joined = rows[r].map(function(c) { return String(c || '').trim().toLowerCase(); }).join(' | ');
+    if (
+      (joined.indexOf('mã bt') !== -1 || joined.indexOf('mã bài') !== -1 || joined.indexOf('code') !== -1) &&
+      (joined.indexOf('tên bài') !== -1 || joined.indexOf('name') !== -1)
+    ) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+
+  const headers = rows[headerRowIdx].map(function(h) { return String(h || '').trim().toLowerCase(); });
   const findCol = function(patterns, fallback) {
     for (let p = 0; p < patterns.length; p++) {
       for (let c = 0; c < headers.length; c++) {
@@ -267,28 +299,31 @@ function scanExerciseLibrarySheet(ss, query) {
     return fallback;
   };
 
-  const cCode = findCol(['code', 'mã'], 0);
-  const cGroup = findCol(['group', 'nhóm'], 1);
-  const cName = findCol(['name', 'tên bài'], 2);
-  const cPrimary = findCol(['primary', 'cơ chính'], 3);
-  const cSyn1 = findCol(['syn1', 'synergist 1', 'phụ 1'], 4);
-  const cSyn2 = findCol(['syn2', 'synergist 2', 'phụ 2'], 5);
-  const cProfile = findCol(['profile', 'hồ sơ'], 6);
-  const cPhase = findCol(['phase', 'giai đoạn'], 7);
-  const cGoal = findCol(['goal', 'mục tiêu'], 8);
-  const cAudience = findCol(['audience', 'đối tượng'], 9);
-  const cBio = findCol(['bio', 'cơ sinh'], 10);
-  const cCue = findCol(['cue', 'hướng dẫn'], 11);
+  const cCode = findCol(['mã bt', 'mã bài', 'code', 'mã'], 0);
+  const cGroup = findCol(['phân nhóm', 'group', 'nhóm'], 1);
+  const cName = findCol(['tên bài tập', 'tên bài', 'name'], 2);
+  const cPrimary = findCol(['nhóm cơ chính', 'primary', 'cơ chính'], 3);
+  const cSyn1 = findCol(['đồng vận 1', 'syn1', 'synergist 1', 'phụ 1'], 4);
+  const cSyn2 = findCol(['đồng vận 2', 'syn2', 'synergist 2', 'phụ 2'], 5);
+  const cProfile = findCol(['hồ sơ kháng lực', 'profile', 'hồ sơ'], 6);
+  const cPhase = findCol(['phase áp dụng', 'phase', 'giai đoạn'], 7);
+  const cGoal = findCol(['mục đích', 'goal', 'mục tiêu'], 8);
+  const cAudience = findCol(['đối tượng', 'audience'], 9);
+  const cBio = findCol(['cơ sinh học', 'bio', 'cơ sinh'], 10);
+  const cCue = findCol(['cue kỹ thuật', 'cue', 'hướng dẫn'], 11);
   const cKw = findCol(['kw', 'keyword', 'từ khóa'], -1);
 
   const qNorm = String(query || '').trim().toLowerCase();
+  const codePattern = /^(EX|MOB|CON|PLY|CUS)-\d+[a-z]?$/i;
   const out = [];
 
-  for (let r = 1; r < rows.length; r++) {
+  for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r];
     const name = String(row[cName] || '').trim();
     const code = String(row[cCode] || '').trim();
     if (!name && !code) continue;
+    // Skip accidental banner/divider rows if header is below Row 1
+    if (headerRowIdx > 0 && code && !codePattern.test(code)) continue;
 
     const item = {
       code: code || ('SHEET-' + r),
@@ -317,7 +352,7 @@ function scanExerciseLibrarySheet(ss, query) {
     out.push(item);
   }
 
-  return { library: out, found: true };
+  return { library: out, found: true, sourceSpreadsheetId: sourceSpreadsheetId };
 }
 
 function doGet(e) {
