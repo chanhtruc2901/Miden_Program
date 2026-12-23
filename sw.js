@@ -1,8 +1,11 @@
-const CACHE_NAME = 'mitrack-pwa-v8.2';
+const CACHE_NAME = 'mitrack-pwa-v8.3';
 const PRECACHE_URLS = [
   './',
   './index.html',
   './src/services/api.js',
+  './src/nutrition/PlatingGuideModal.js',
+  './src/nutrition/MealCheckinCard.js',
+  './src/nutrition/ClientNutritionView.js',
   './manifest.json',
   './apple-touch-icon.png',
   './icon-192.png',

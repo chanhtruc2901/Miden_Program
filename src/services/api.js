@@ -136,6 +136,7 @@
             appState: opts.appState,
             flatLogs: Array.isArray(opts.flatLogs) ? opts.flatLogs : [],
             pendingQueue: Array.isArray(opts.pendingQueue) ? opts.pendingQueue : [],
+            nutritionLogs: opts.nutritionLogs || null,
             token: opts.token || '',
             client_sheet_id: opts.sheetId || ''
         };
