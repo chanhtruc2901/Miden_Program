@@ -138,12 +138,23 @@
         return {
             source: source || 'default_fallback',
             label: raw.label || '',
+            config: raw.config || null,
+            bodyMetrics: raw.bodyMetrics || null,
+            targets: raw.targets || null,
+            autoPortions: raw.autoPortions || null,
+            rawMeals: raw.rawMeals || null,
             waterTargetL: Math.max(0.5, Number(raw.waterTargetL) || DEFAULT_PLAN.waterTargetL),
+            waterMinL: raw.waterMinL || null,
+            waterMaxL: raw.waterMaxL || null,
+            stepsTargetLabel: raw.stepsTargetLabel || '',
             stepsTarget: Math.max(1000, Math.round(Number(raw.stepsTarget) || DEFAULT_PLAN.stepsTarget)),
             meals: raw.meals.map((m, idx) => ({
                 id: String(m.id || `meal_${idx + 1}`),
+                icon: m.icon || '',
                 name: m.name || `Bữa ${idx + 1}`,
                 subtitle: m.subtitle || '',
+                kcal: Number(m.kcal) || 0,
+                dairyUnit: m.dairyUnit || 'hộp/muỗng',
                 portions: {
                     protein: Number(m.portions && m.portions.protein) || 0,
                     carb: Number(m.portions && m.portions.carb) || 0,
@@ -323,9 +334,26 @@
         const waterTargetDisplay = formatLiters(summary.waterTargetL);
         const stepsDisplay = formatNumberVi(summary.steps);
         const stepsTargetDisplay = formatNumberVi(summary.stepsTarget);
-        const fallbackBadge = plan.source === 'default_fallback'
-            ? `<span class="nutri-source-badge">Mẫu · chờ nutritionEngine.js</span>`
-            : '';
+        const sourceBadge = plan.source === 'nutrition_engine' && plan.label
+            ? `<span class="nutri-source-badge nutri-source-live">${escapeHtml(plan.label)}</span>`
+            : (plan.source === 'default_fallback'
+                ? `<span class="nutri-source-badge">Mẫu</span>`
+                : '');
+
+        const engineStripHtml = (plan.bodyMetrics && plan.targets && plan.autoPortions) ? `
+            <div class="nutri-macro-strip">
+                <div class="nutri-macro-strip-top">
+                    <span class="mono nutri-ms-kcal">${plan.targets.totalKcal} <small>kcal</small></span>
+                    <span class="nutri-ms-meta mono">BMR ${plan.bodyMetrics.bmr} · TDEE ${plan.bodyMetrics.tdee}</span>
+                    <span class="nutri-match-pill ${plan.autoPortions.isMatched ? 'is-sage' : 'is-amber'} mono">${plan.autoPortions.matchPct.kcal}%</span>
+                </div>
+                <div class="nutri-macro-strip-bars mono">
+                    <span><b>P</b> ${plan.targets.proteinG}g (${plan.targets.proteinPct}%)</span>
+                    <span><b>C</b> ${plan.targets.carbG}g (${plan.targets.carbPct}%)</span>
+                    <span><b>F</b> ${plan.targets.fatG}g (${plan.targets.fatPct}%)</span>
+                </div>
+            </div>
+        ` : '';
 
         container.innerHTML = `
             <div class="nutri-shell stack-md">
@@ -334,15 +362,20 @@
                     <div class="min-w-0">
                         <div class="nutri-eyebrow-row">
                             <span class="nutri-eyebrow">DINH DƯỠNG</span>
-                            ${fallbackBadge}
+                            ${sourceBadge}
                         </div>
                         <h2 class="nutri-page-title">${escapeHtml(formatDisplayDate(dayKey))}</h2>
                     </div>
-                    <button type="button" class="nutri-guide-btn" data-action="open-guide">
-                        <span aria-hidden="true">📏</span>
-                        <span>Mẹo đo &amp; Đổi món</span>
-                    </button>
+                    <div class="nutri-header-actions">
+                        ${global.CoachNutritionModal ? `<button type="button" class="nutri-guide-btn nutri-coach-btn" data-action="open-coach" aria-label="Thiết lập dinh dưỡng"><span aria-hidden="true">⚙️</span><span>Thiết lập</span></button>` : ''}
+                        <button type="button" class="nutri-guide-btn" data-action="open-guide">
+                            <span aria-hidden="true">📏</span>
+                            <span>Mẹo đo &amp; Đổi món</span>
+                        </button>
+                    </div>
                 </div>
+
+                ${engineStripHtml}
 
                 <!-- 1. Top Summary Card -->
                 <section class="card stack-md nutri-summary-card" aria-label="Tiến độ trong ngày">
@@ -529,6 +562,32 @@
             guideBtn.addEventListener('click', () => {
                 if (global.PlatingGuideModal && typeof global.PlatingGuideModal.open === 'function') {
                     global.PlatingGuideModal.open();
+                }
+            });
+        }
+
+        const coachBtn = container.querySelector('[data-action="open-coach"]');
+        if (coachBtn) {
+            coachBtn.addEventListener('click', () => {
+                if (global.CoachNutritionModal && typeof global.CoachNutritionModal.open === 'function') {
+                    global.CoachNutritionModal.open({
+                        clientId: instanceState.clientId,
+                        onSave: (savedCfg) => {
+                            if (typeof instanceState.onChange === 'function') {
+                                try {
+                                    instanceState.onChange({
+                                        clientId: instanceState.clientId,
+                                        type: 'nutrition_config',
+                                        config: savedCfg
+                                    });
+                                } catch (e) {}
+                            }
+                            renderView(container, {
+                                clientId: instanceState.clientId,
+                                onChange: instanceState.onChange
+                            });
+                        }
+                    });
                 }
             });
         }

@@ -56,8 +56,9 @@
         if ((Number(portions.fruit) || 0) > 0) {
             extras.push(`<span class="nutri-extra-pill"><span aria-hidden="true">🍎</span> <span class="mono">${escapeHtml(formatPortion(portions.fruit))}</span> vốc tay</span>`);
         }
+        const dairyUnit = (meal && meal.dairyUnit) ? meal.dairyUnit : 'hộp/muỗng';
         if ((Number(portions.dairy) || 0) > 0) {
-            extras.push(`<span class="nutri-extra-pill"><span aria-hidden="true">🥛</span> <span class="mono">${escapeHtml(formatPortion(portions.dairy))}</span> hộp/muỗng</span>`);
+            extras.push(`<span class="nutri-extra-pill"><span aria-hidden="true">🥛</span> <span class="mono">${escapeHtml(formatPortion(portions.dairy))}</span> ${escapeHtml(dairyUnit)}</span>`);
         }
         const extrasHtml = extras.length > 0
             ? `<div class="nutri-extras-row">${extras.join('<span class="nutri-extra-dot" aria-hidden="true">•</span>')}</div>`
@@ -80,11 +81,14 @@
             </div>
         ` : '';
 
+        const mealIconHtml = meal && meal.icon ? `<span class="nutri-meal-icon" aria-hidden="true">${escapeHtml(meal.icon)}</span>` : '';
+
         return `
             <article class="card nutri-meal-card ${done ? 'is-done' : ''}" data-meal-id="${escapeHtml(meal.id)}">
                 <div class="nutri-meal-head">
                     <div class="min-w-0">
                         <div class="nutri-meal-title-row">
+                            ${mealIconHtml}
                             <h3 class="nutri-meal-title">${escapeHtml(meal.name || 'Bữa ăn')}</h3>
                             ${done ? `<span class="nutri-done-badge">Đã ăn</span>` : ''}
                         </div>

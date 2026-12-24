@@ -1,9 +1,11 @@
-const CACHE_NAME = 'mitrack-pwa-v8.3';
+const CACHE_NAME = 'mitrack-pwa-v8.4';
 const PRECACHE_URLS = [
   './',
   './index.html',
   './src/services/api.js',
+  './src/nutrition/nutritionEngine.js',
   './src/nutrition/PlatingGuideModal.js',
+  './src/nutrition/CoachNutritionModal.js',
   './src/nutrition/MealCheckinCard.js',
   './src/nutrition/ClientNutritionView.js',
   './manifest.json',

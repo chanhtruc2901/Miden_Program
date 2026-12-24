@@ -2103,6 +2103,287 @@
             border-radius: 999px;
             padding: 4px 9px;
         }
+
+        /* Nutrition Engine Macro Strip & Coach Modal */
+        .nutri-header-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .nutri-coach-btn {
+            background: var(--mocha);
+            color: var(--white);
+            border-color: var(--mocha);
+        }
+
+        .nutri-coach-btn:active {
+            background: var(--mocha-hover);
+        }
+
+        .nutri-source-live {
+            color: var(--sage);
+            background: var(--sage-bg);
+            border-color: rgba(46, 107, 78, 0.25);
+        }
+
+        .nutri-macro-strip {
+            background: var(--mocha);
+            color: var(--ivory);
+            border-radius: 16px;
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .nutri-macro-strip-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .nutri-ms-kcal {
+            font-size: 18px;
+            font-weight: 800;
+            color: var(--white);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .nutri-ms-kcal small {
+            font-size: 11.5px;
+            font-weight: 600;
+            color: var(--beige);
+        }
+
+        .nutri-ms-meta {
+            font-size: 11px;
+            color: var(--honey);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .nutri-match-pill {
+            font-size: 10.5px;
+            font-weight: 800;
+            border-radius: 999px;
+            padding: 2px 8px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .nutri-match-pill.is-sage {
+            background: var(--sage);
+            color: var(--white);
+        }
+
+        .nutri-match-pill.is-amber {
+            background: var(--amber);
+            color: var(--white);
+        }
+
+        .nutri-macro-strip-bars {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 6px;
+            font-size: 11px;
+            color: var(--beige);
+            font-variant-numeric: tabular-nums;
+            text-align: center;
+            border-top: 1px solid rgba(203, 179, 146, 0.28);
+            padding-top: 8px;
+        }
+
+        .nutri-macro-strip-bars b {
+            color: var(--white);
+        }
+
+        .nutri-meal-icon {
+            font-size: 15px;
+            line-height: 1;
+        }
+
+        .nutri-preview-box {
+            background: var(--mocha);
+            color: var(--ivory);
+            border-radius: 16px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .nutri-preview-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .nutri-preview-k {
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            color: var(--honey);
+        }
+
+        .nutri-preview-kcal {
+            font-size: 22px;
+            font-weight: 800;
+            color: var(--white);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .nutri-preview-kcal small {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--beige);
+        }
+
+        .nutri-preview-metrics {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            font-size: 10.5px;
+            color: var(--beige);
+        }
+
+        .nutri-preview-metrics b {
+            color: var(--white);
+        }
+
+        .nutri-preview-macros {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 6px;
+        }
+
+        .nutri-pm-chip {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(203, 179, 146, 0.25);
+            border-radius: 10px;
+            padding: 6px 4px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .nutri-pm-lbl {
+            font-size: 10px;
+            color: var(--honey);
+            font-weight: 700;
+        }
+
+        .nutri-pm-val {
+            font-size: 14px;
+            font-weight: 800;
+            color: var(--white);
+        }
+
+        .nutri-pm-pct {
+            font-size: 9.5px;
+            color: var(--beige);
+        }
+
+        .nutri-preview-water {
+            font-size: 11px;
+            color: var(--beige);
+            border-top: 1px solid rgba(203, 179, 146, 0.25);
+            padding-top: 6px;
+        }
+
+        .nutri-preview-water b {
+            color: var(--white);
+        }
+
+        .nutri-form-section {
+            background: var(--white);
+            border: 1px solid var(--beige);
+            border-radius: 14px;
+            padding: 12px;
+        }
+
+        .nutri-form-title {
+            margin: 0 0 8px;
+            font-size: 12.5px;
+            font-weight: 800;
+            color: var(--mocha);
+        }
+
+        .nutri-seg-row {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .nutri-seg-btn {
+            flex: 1;
+            min-width: 0;
+            min-height: 40px;
+            padding: 0 8px;
+            border-radius: 10px;
+            border: 1px solid var(--honey);
+            background: var(--ivory);
+            color: var(--cocoa);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .nutri-seg-btn.is-active {
+            background: var(--mocha);
+            color: var(--white);
+            border-color: var(--mocha);
+        }
+
+        .nutri-grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .nutri-grid-3 {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .nutri-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 11px;
+            font-weight: 700;
+            color: var(--cocoa);
+            min-width: 0;
+        }
+
+        .nutri-input,
+        .nutri-select {
+            width: 100%;
+            min-width: 0;
+            min-height: 40px;
+            padding: 6px 10px;
+            border-radius: 10px;
+            border: 1px solid var(--honey);
+            background: var(--ivory);
+            color: var(--mocha);
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .nutri-select {
+            font-size: 13px;
+        }
+
+        .nutri-modal-actions {
+            display: grid;
+            grid-template-columns: 1fr 1.6fr;
+            gap: 8px;
+        }
     </style>
 </head>
 <body>
@@ -2869,7 +3150,9 @@
     </div>
 
     <script src="./src/services/api.js"></script>
+    <script src="./src/nutrition/nutritionEngine.js"></script>
     <script src="./src/nutrition/PlatingGuideModal.js"></script>
+    <script src="./src/nutrition/CoachNutritionModal.js"></script>
     <script src="./src/nutrition/MealCheckinCard.js"></script>
     <script src="./src/nutrition/ClientNutritionView.js"></script>
     <script>
@@ -3912,20 +4195,45 @@
             return outWeeks;
         }
 
-        function mergeE1RMHistory(baseHistory, incomingHistory) {
+        const CORRUPTED_E1RM_ENTRY_IDS = new Set([
+            'W_mxpfvjvf_1__EX_LIB_mxqynxpe_hka4'
+        ]);
+
+        function sanitizeAndDedupeE1RMHistory(history) {
             const byId = new Map();
-            (Array.isArray(baseHistory) ? baseHistory : []).forEach(item => {
-                if (item && item.entryId) byId.set(item.entryId, item);
+            (Array.isArray(history) ? history : []).forEach(item => {
+                if (!item || !item.entryId) return;
+                if (CORRUPTED_E1RM_ENTRY_IDS.has(item.entryId)) return;
+                byId.set(item.entryId, item);
             });
-            (Array.isArray(incomingHistory) ? incomingHistory : []).forEach(item => {
-                if (item && item.entryId) byId.set(item.entryId, item);
+
+            // Also collapse duplicate SHEET_* rows (e.g. SHEET_DEADLIFT_20260824 vs SHEET_DEADLIFT_20260824_23)
+            const bySemanticKey = new Map();
+            Array.from(byId.values()).forEach(item => {
+                const isSheet = String(item.source || '').toLowerCase() === 'sheet' || String(item.entryId || '').startsWith('SHEET_');
+                const dedupeKey = isSheet
+                    ? `SHEET|${item.lift}|${item.sortKey}|${item.load}|${item.reps}|${item.e1rm}`
+                    : `APP|${item.entryId}`;
+                if (!bySemanticKey.has(dedupeKey)) {
+                    bySemanticKey.set(dedupeKey, item);
+                }
             });
-            return Array.from(byId.values()).sort((a, b) => (a.sortKey || 0) - (b.sortKey || 0));
+
+            return Array.from(bySemanticKey.values()).sort((a, b) => (a.sortKey || 0) - (b.sortKey || 0));
+        }
+
+        function mergeE1RMHistory(baseHistory, incomingHistory) {
+            return sanitizeAndDedupeE1RMHistory(
+                (Array.isArray(baseHistory) ? baseHistory : []).concat(
+                    Array.isArray(incomingHistory) ? incomingHistory : []
+                )
+            );
         }
 
         function recomputeAllAnchorStats(state) {
             const lifts = ['DEADLIFT', 'HIP THRUST', 'SQUAT', 'BENCH PRESS'];
-            const history = Array.isArray(state.e1rmHistory) ? state.e1rmHistory : [];
+            state.e1rmHistory = sanitizeAndDedupeE1RMHistory(state.e1rmHistory);
+            const history = state.e1rmHistory;
             lifts.forEach(lift => {
                 if (!state.anchors[lift]) state.anchors[lift] = { anchor: 60, latest: 60, peak: 60, tests: 0 };
                 const entries = history.filter(h => h.lift === lift).sort((a, b) => (a.sortKey || 0) - (b.sortKey || 0));
@@ -5514,7 +5822,7 @@
 
         function detectMainLiftKey(name) {
             const upper = String(name || '').toUpperCase();
-            if (upper.indexOf('DEADLIFT') !== -1 && upper.indexOf('RDL') === -1 && upper.indexOf('ROMANIAN') === -1) return 'DEADLIFT';
+            if (upper.indexOf('DEADLIFT') !== -1 && !/(RDL|ROMANIAN|STIFF|TRAP BAR|\bDB\b|DUMBBELL|\bKB\b|KETTLEBELL|SINGLE-LEG|B-STANCE|SUITCASE)/.test(upper)) return 'DEADLIFT';
             if (upper.indexOf('HIP THRUST') !== -1) return 'HIP THRUST';
             if (upper.indexOf('SQUAT') !== -1 && !/(SPLIT|GOBLET|SPANISH|SISSY|FROG|COSSACK|JUMP|HACK)/.test(upper)) return 'SQUAT';
             if (upper.indexOf('BENCH PRESS') !== -1 && !/(\bDB\b|DUMBBELL|CLOSE-GRIP)/.test(upper)) return 'BENCH PRESS';
@@ -6741,6 +7049,9 @@
                 const nutritionLogs = (window.ClientNutritionView && typeof window.ClientNutritionView.getLogsForSync === 'function')
                     ? window.ClientNutritionView.getLogsForSync(cId)
                     : null;
+                const nutritionConfig = (window.MiTrackNutritionEngine && typeof window.MiTrackNutritionEngine.loadConfig === 'function')
+                    ? window.MiTrackNutritionEngine.loadConfig(cId)
+                    : null;
 
                 if (API && typeof API.pushBatchSync === 'function') {
                     const resp = await API.pushBatchSync({
@@ -6751,6 +7062,7 @@
                         flatLogs,
                         pendingQueue: qToSend,
                         nutritionLogs,
+                        nutritionConfig,
                         token,
                         sheetId
                     });
@@ -6767,6 +7079,7 @@
                         flatLogs,
                         pendingQueue: qToSend,
                         nutritionLogs,
+                        nutritionConfig,
                         token,
                         client_sheet_id: sheetId
                     };
