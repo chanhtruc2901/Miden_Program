@@ -19,11 +19,17 @@ jobs:
             echo "Supabase secrets not configured yet — skipping keep-alive ping gracefully."
             exit 0
           fi
-          curl -sfS -X POST "${SUPABASE_URL%/}/rest/v1/rpc/mitrack_ping" \
+          RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST "${SUPABASE_URL%/}/rest/v1/rpc/mitrack_ping" \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
             -H "x-mitrack-token: $MITRACK_TOKEN" \
             -H "Content-Type: application/json" \
-            -d '{}'
-          echo ""
+            -d '{}')
+          HTTP_STATUS=$(echo "$RESP" | sed -n 's/^HTTP_STATUS://p' | tail -n1)
+          BODY=$(echo "$RESP" | sed '/^HTTP_STATUS:/d')
+          echo "HTTP Status: $HTTP_STATUS"
+          echo "Response: $BODY"
+          if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            exit 1
+          fi
           echo "Keep-alive ping succeeded."

@@ -38,8 +38,8 @@ begin
     return false;
   end;
 
-  sent_token := coalesce(req_headers->>'x-mitrack-token', '');
-  select token into expected_token from private.app_secrets where id = 1;
+  sent_token := trim(coalesce(req_headers->>'x-mitrack-token', ''));
+  select trim(token) into expected_token from private.app_secrets where id = 1;
 
   if expected_token is null or expected_token = '' or expected_token = 'REPLACE_WITH_YOUR_SECRET_MITRACK_TOKEN' then
     return false;
@@ -187,3 +187,15 @@ begin
     );
   end loop;
 end $$;
+
+-- Explicit PostgREST privileges (all access remains gated by RLS verify_mitrack_token())
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  public.clients,
+  public.program_sessions,
+  public.strength_anchors,
+  public.e1rm_history,
+  public.nutrition_configs,
+  public.nutrition_logs,
+  public.custom_exercises
+to anon, authenticated;
