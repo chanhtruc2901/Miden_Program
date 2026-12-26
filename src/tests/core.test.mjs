@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import * as nutritionEngine from '../features/nutrition/nutritionEngine.js';
+import {
+  sanitizeAndDedupeE1RMHistory,
+  mergeSessionSmart,
+  mergeClientProgramsSmart,
+  mergeLwwByTimestamp,
+  sessionToSupabaseRow
+} from '../services/syncEngine.js';
+import {
+  encodeShareConfig,
+  decodeShareConfig,
+  isConfigured
+} from '../services/supabaseClient.js';
+import {
+  isLibraryMobilityItem,
+  isLibraryConditioningItem,
+  isLibraryPlyoItem
+} from '../data/libraryMeta.js';
+import * as idbStore from '../storage/idbStore.js';
+import { parseDecimalComma, parseStepsInput, computeDaySummary } from '../features/nutrition/ClientNutritionView.js';
+import { renderMealCard } from '../features/nutrition/MealCheckinCard.js';
+import { renderPlatingGuideHtml, SWAP_GROUPS } from '../features/nutrition/PlatingGuideModal.js';
+
+const ROOT = process.cwd();
+
+test('exerciseLibraryV3.json contains exact 238 exercises (133 Res, 56 Mob, 29 Con, 20 Plyo)', () => {
+  const lib = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/exerciseLibraryV3.json'), 'utf8'));
+  assert.equal(lib.length, 238);
+  const mob = lib.filter(isLibraryMobilityItem).length;
+  const con = lib.filter((i) => !isLibraryMobilityItem(i) && isLibraryConditioningItem(i)).length;
+  const ply = lib.filter((i) => !isLibraryMobilityItem(i) && !isLibraryConditioningItem(i) && isLibraryPlyoItem(i)).length;
+  const res = lib.length - mob - con - ply;
+  assert.deepEqual({ res, mob, con, ply }, { res: 133, mob: 56, con: 29, ply: 20 });
+});
+
+test('nutritionEngine produces English labels and accurate BMR/IDW/Macro/Meal calculations', () => {
+  const cfg = nutritionEngine.createDefaultNutritionConfig();
+  const bmMifflin = nutritionEngine.computeBodyMetrics(cfg);
+  assert.equal(bmMifflin.bmrFormula, 'Mifflin-St Jeor');
+  assert.equal(bmMifflin.idwMethod, 'BMI 22');
+
+  const bmKatch = nutritionEngine.computeBodyMetrics({ ...cfg, ffmKg: 58, targetFFMI: 21 });
+  assert.equal(bmKatch.bmrFormula, 'Katch-McArdle');
+  assert.equal(bmKatch.idwMethod, 'Target FFMI');
+
+  const tgt = nutritionEngine.computeMacroTargets(cfg, bmMifflin);
+  assert.equal(tgt.proteinBaseLabel, 'Body Weight');
+  assert.ok(tgt.totalKcal > 1500);
+
+  const ap = nutritionEngine.computeAutoPortions(cfg, tgt);
+  assert.ok(ap.servings.carb > 0 && ap.servings.protein > 0);
+
+  for (const [modeId, expectedCount] of [['3_std', 3], ['4_pm', 4], ['4_am', 4], ['2_if', 2]]) {
+    const meals = nutritionEngine.distributeMeals({ ...cfg, mealModeId: modeId }, ap);
+    assert.equal(meals.length, expectedCount);
+    assert.ok(meals[0].handItems.every((s) => !/[ăâđêôơưĂÂĐÊÔƠƯáàảãạéèẻẽẹ]/i.test(s)), `Non-English text in ${modeId}`);
+  }
+
+  const meals3 = nutritionEngine.distributeMeals(cfg, ap);
+  const cells = nutritionEngine.buildMealPlanSheetCells('Meal_Plan', 'Bé Mi', cfg, bmMifflin, tgt, ap, meals3);
+  assert.ok(cells.length >= 48);
+  assert.equal(cells[0].value, 'MITRACK — MEAL PLAN');
+});
+
+test('Nutrition UI components are 100% English and support decimal comma inputs', () => {
+  assert.equal(parseDecimalComma('7,2'), 7.2);
+  assert.equal(parseStepsInput('7.200'), 7200);
+  assert.equal(parseStepsInput('7,200'), 7200);
+
+  const guide = renderPlatingGuideHtml();
+  assert.ok(guide.includes('Plating Rule'));
+  assert.ok(guide.includes('Portion &amp; Swap Guide'));
+  assert.equal(SWAP_GROUPS.length, 5);
+
+  const cardHtml = renderMealCard(
+    { id: 'lunch', name: 'Lunch', icon: '☀️', dairyUnit: 'scoop', portions: { protein: 1.5, carb: 1.5, veggie: 1.5, fat: 1, fruit: 1, dairy: 1 } },
+    { done: true, swapMediumFat: true }
+  );
+  assert.ok(cardHtml.includes('Completed') && cardHtml.includes('Medium-Fat Protein') && cardHtml.includes('-0.5'));
+
+  const plan = nutritionEngine.getDailyPlan('be-mi');
+  assert.equal(computeDaySummary({ waterMl: 0, steps: 0, meals: {} }, plan).status, 'none');
+  assert.equal(computeDaySummary({ waterMl: 500, steps: 0, meals: {} }, plan).status, 'amber');
+  const allMealsDone = Object.fromEntries(plan.meals.map((m) => [m.id, { done: true }]));
+  assert.equal(computeDaySummary({ waterMl: Math.ceil(plan.waterTargetL * 1000), steps: 8000, meals: allMealsDone }, plan).status, 'sage');
+});
+
+test('sanitizeAndDedupeE1RMHistory strips rogue 200kg Deadlift and collapses SHEET_* duplicates', () => {
+  const sample = [
+    { entryId: 'SHEET_DEADLIFT_20260824', lift: 'DEADLIFT', sortKey: 20260824, load: 70, reps: 3, e1rm: 81.4, source: 'sheet' },
+    { entryId: 'SHEET_DEADLIFT_20260824_23', lift: 'DEADLIFT', sortKey: 20260824, load: 70, reps: 3, e1rm: 81.4, source: 'sheet' },
+    { entryId: 'W_mxpfvjvf_1__EX_LIB_mxqynxpe_hka4', lift: 'DEADLIFT', sortKey: 20261217, load: 170, reps: 3, e1rm: 200, source: 'app' },
+    { entryId: 'MACRO3_B2_W3_2__EX_M3_2_0_0_0', lift: 'DEADLIFT', sortKey: 20261214, load: 80, reps: 2, e1rm: 92, source: 'app' },
+    { entryId: 'MACRO3_B2_W4_3__EX_M3_3_0_0_0', lift: 'DEADLIFT', sortKey: 20261221, load: 80, reps: 1, e1rm: 87.9, source: 'app' }
+  ];
+  const clean = sanitizeAndDedupeE1RMHistory(sample);
+  assert.equal(clean.length, 3);
+  assert.equal(Math.max(...clean.map((x) => x.e1rm)), 92);
+});
+
+test('mergeSessionSmart preserves completed sets even when coach edits prescriptions & respects soft-delete', () => {
+  const local = {
+    id: 'S_1',
+    dayOrder: 1,
+    dayShort: 'Mon',
+    title: 'LOWER A',
+    updatedAtMs: 1000,
+    exercises: [
+      { id: 'EX_1', name: 'DEADLIFT', sets: 2, reps: 5, load: 80, traineeNote: 'Felt great', logs: [{ set: 1, load: 80, reps: 5, rpe: 8, done: true, updatedAtMs: 1000 }, { set: 2, load: 80, reps: 5, rpe: 8, done: false }] }
+    ]
+  };
+  const remoteCoachEdit = {
+    id: 'S_1',
+    dayOrder: 1,
+    dayShort: 'Mon',
+    title: 'LOWER A (UPDATED)',
+    updatedAtMs: 2000,
+    exercises: [
+      { id: 'EX_1', name: 'DEADLIFT', sets: 3, reps: 5, load: 82.5, logs: [{ set: 1, load: 82.5, reps: 5, rpe: 8, done: false }, { set: 2, load: 82.5, reps: 5, rpe: 8, done: false }, { set: 3, load: 82.5, reps: 5, rpe: 8, done: false }] },
+      { id: 'EX_2', name: 'HIP THRUST', sets: 3, reps: 10, load: 120, logs: [{ set: 1, load: 120, reps: 10, rpe: 8, done: false }] }
+    ]
+  };
+
+  const merged = mergeSessionSmart(local, remoteCoachEdit);
+  assert.equal(merged.title, 'LOWER A (UPDATED)');
+  assert.equal(merged.exercises.length, 2);
+  assert.equal(merged.exercises[0].logs[0].done, true, 'Must preserve Bé Mi completed set 1');
+  assert.equal(merged.exercises[0].logs[0].load, 80);
+  assert.equal(merged.exercises[0].traineeNote, 'Felt great');
+
+  // Soft-delete wins over older offline device state
+  const deletedRemote = { ...remoteCoachEdit, deletedAtMs: 5000, updatedAtMs: 5000 };
+  const mergedDel = mergeSessionSmart(local, deletedRemote);
+  assert.equal(mergedDel.deletedAtMs, 5000);
+
+  // mergeClientProgramsSmart must keep active selectedWeekId/selectedDayIndex intact
+  const localState = { selectedWeekId: 'W1', selectedDayIndex: 2, weeks: [{ id: 'W1', weekNumber: 1, sessions: [local] }] };
+  const row = sessionToSupabaseRow('be-mi', { id: 'W1', weekNumber: 1, label: 'Week 1', blockName: 'Block 1' }, deletedRemote);
+  const afterPull = mergeClientProgramsSmart(localState, [row]);
+  assert.equal(afterPull.selectedWeekId, 'W1');
+  assert.equal(afterPull.selectedDayIndex, 2);
+  assert.equal(afterPull.weeks.length, 0, 'Soft-deleted sole session should not resurrect');
+
+  // LWW helper
+  assert.equal(mergeLwwByTimestamp({ v: 'old', updatedAtMs: 10 }, { v: 'new', updatedAtMs: 20 }).v, 'new');
+});
+
+test('supabaseClient share config encoding/decoding round-trips MITRACKCFG1 and raw JSON', () => {
+  const cfg = { url: 'https://demo.supabase.co/', anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test', token: 'super-secret-token-123' };
+  assert.equal(isConfigured(cfg), true);
+  const encoded = encodeShareConfig(cfg);
+  assert.ok(encoded.startsWith('MITRACKCFG1:'));
+  const decoded = decodeShareConfig(encoded);
+  assert.deepEqual(decoded, { url: 'https://demo.supabase.co', anonKey: cfg.anonKey, token: cfg.token });
+  assert.deepEqual(decodeShareConfig(JSON.stringify(cfg)), decoded);
+  assert.equal(decodeShareConfig('not-valid'), null);
+});
+
+test('idbStore gracefully migrates legacy localStorage keys without deleting them', async () => {
+  const memLs = new Map([
+    ['miden_workout_state_v5', JSON.stringify({ selectedWeekId: 'W_OLD', weeks: [] })],
+    ['mitrack_nutrition_v1__be-mi', JSON.stringify({ '2026-12-25': { waterMl: 1500, steps: 6000, meals: {} } })],
+    ['miden_custom_library_v1', JSON.stringify([{ code: 'CUS-1', name: 'MY EXERCISE', isCustom: true }])]
+  ]);
+  globalThis.localStorage = {
+    get length() { return memLs.size; },
+    key: (i) => Array.from(memLs.keys())[i] ?? null,
+    getItem: (k) => memLs.get(k) ?? null,
+    setItem: (k, v) => memLs.set(k, String(v)),
+    removeItem: (k) => memLs.delete(k)
+  };
+  idbStore.resetMemoryCacheForTests();
+  await idbStore.initStore();
+
+  assert.equal(idbStore.getState('be-mi').selectedWeekId, 'W_OLD');
+  assert.equal(idbStore.getNutritionLogs('be-mi')['2026-12-25'].waterMl, 1500);
+  assert.equal(idbStore.getCustomExercises().length, 1);
+  assert.ok(memLs.has('miden_workout_state_v5'), 'Legacy localStorage key must remain untouched');
+  assert.equal(memLs.get('mitrack_v9_migrated_ls'), '1');
+});
+
+test('index.html has NO login overlay and every inline handler is wired in src/main.js', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  assert.ok(!html.includes('authLoginOverlay'), 'Login overlay must be completely removed');
+  assert.ok(!html.includes('Sign Out'), 'Sign Out button must be removed');
+
+  const matches = [...html.matchAll(/\bon(?:click|change|input|submit)="([^"]+)"/g)];
+  const names = new Set();
+  for (const m of matches) {
+    for (const fnMatch of m[1].matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/g)) {
+      const fn = fnMatch[1];
+      if (!['if', 'event', 'stopPropagation', 'preventDefault'].includes(fn)) names.add(fn);
+    }
+  }
+  for (const name of names) {
+    const regex = new RegExp(`\\b${name}\\b`);
+    assert.ok(regex.test(mainJs), `Handler "${name}" referenced in index.html must be bound in src/main.js`);
+  }
+});
+
+test('Code.gs v8 parses cleanly and handles EXPORT_REPORT + chunked App_State_DB', () => {
+  const code = fs.readFileSync(path.join(ROOT, 'Code.gs'), 'utf8');
+  assert.equal(code, fs.readFileSync(path.join(ROOT, 'google_apps_script_bridge.js'), 'utf8'), 'Mirror file must match Code.gs');
+  assert.ok(code.includes('const BRIDGE_VERSION = 8;'));
+
+  const sheets = new Map();
+  const makeSheet = (name) => {
+    const cells = new Map();
+    const s = {
+      name,
+      getLastRow: () => {
+        let maxR = 0;
+        for (const k of cells.keys()) maxR = Math.max(maxR, Number(k.split(':')[0]));
+        return maxR;
+      },
+      getLastColumn: () => {
+        let maxC = 0;
+        for (const k of cells.keys()) maxC = Math.max(maxC, Number(k.split(':')[1]));
+        return maxC;
+      },
+      clearContents: () => cells.clear(),
+      getRange: (a, b, rCount = 1, cCount = 1) => {
+        let r1 = a; let c1 = b;
+        if (typeof a === 'string') {
+          const m = a.match(/^([A-Z]+)(\d+)$/i);
+          c1 = m[1].toUpperCase().charCodeAt(0) - 64;
+          r1 = parseInt(m[2], 10);
+          rCount = 1; cCount = 1;
+        }
+        return {
+          setValue: (v) => { cells.set(`${r1}:${c1}`, v); return s; },
+          getValue: () => cells.get(`${r1}:${c1}`) ?? '',
+          setValues: (vals) => {
+            vals.forEach((row, ri) => row.forEach((v, ci) => cells.set(`${r1 + ri}:${c1 + ci}`, v)));
+            return { setFontWeight: () => s, setNumberFormat: () => s };
+          },
+          getValues: () => Array.from({ length: rCount }, (_, ri) => Array.from({ length: cCount }, (__, ci) => cells.get(`${r1 + ri}:${c1 + ci}`) ?? '')),
+          setNumberFormat: () => ({ setValues: (vals) => { vals.forEach((row, ri) => row.forEach((v, ci) => cells.set(`${r1 + ri}:${c1 + ci}`, v))); return s; } }),
+          setFontWeight: () => s,
+          clearContent: () => {
+            for (let ri = 0; ri < rCount; ri++) for (let ci = 0; ci < cCount; ci++) cells.delete(`${r1 + ri}:${c1 + ci}`);
+          }
+        };
+      }
+    };
+    return s;
+  };
+  const fakeSs = {
+    getId: () => 'ss-1',
+    getSheetByName: (n) => sheets.get(n) || null,
+    insertSheet: (n) => { const s = makeSheet(n); sheets.set(n, s); return s; },
+    getSheets: () => Array.from(sheets.values())
+  };
+  const sandbox = new Function('SpreadsheetApp', 'ContentService', `${code}\nreturn { doPost, readLegacyAppState, saveFullAppState };`)(
+    { getActiveSpreadsheet: () => fakeSs },
+    { MimeType: { JSON: 'application/json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) }
+  );
+
+  const bigState = { padding: 'X'.repeat(55000), selectedWeekId: 'W2' };
+  sandbox.saveFullAppState(fakeSs, bigState);
+  const restored = sandbox.readLegacyAppState(fakeSs);
+  assert.equal(restored.state.selectedWeekId, 'W2');
+  assert.equal(restored.state.padding.length, 55000);
+
+  const postRes = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        action: 'EXPORT_REPORT',
+        clientId: 'be-mi',
+        clientName: 'Bé Mi',
+        mealPlanCells: [{ rangeA1: "'Meal_Plan'!A1", value: 'MITRACK — MEAL PLAN' }],
+        nutritionLogs: { '2026-12-26': { waterMl: 2500, steps: 8200, meals: { breakfast: { done: true } } } }
+      })
+    }
+  });
+  const parsed = JSON.parse(postRes.text);
+  assert.equal(parsed.status, 'ok');
+  assert.equal(parsed.bridgeVersion, 8);
+  assert.equal(sheets.get('Meal_Plan').getRange('A1').getValue(), 'MITRACK — MEAL PLAN');
+  assert.equal(sheets.get('Nutrition_Logs').getRange(2, 1).getValue(), '2026-12-26');
+});

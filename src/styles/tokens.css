@@ -1,0 +1,23 @@
+:root {
+    --glazed: #E6DCCC;
+    --ivory: #F5EFE6;
+    --beige: #DFCAAE;
+    --honey: #CBB392;
+    --tan: #A77E5F;
+    --cocoa: #6C5042;
+    --mocha: #3A2819;
+    --mocha-hover: #4E3724;
+    --white: #FFFFFF;
+    --sage: #2E6B4E;
+    --sage-bg: #E5F0EA;
+    --amber: #9A5B13;
+    --amber-bg: #F8EBD4;
+    --danger: #9E3325;
+    --danger-bg: #F9E5E2;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --font-mono: "Roboto Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

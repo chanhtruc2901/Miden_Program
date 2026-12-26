@@ -1,0 +1,29 @@
+name: Supabase Keep-Alive Ping
+
+on:
+  schedule:
+    - cron: '0 3 */4 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase mitrack_ping RPC
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          MITRACK_TOKEN: ${{ secrets.MITRACK_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ] || [ -z "$MITRACK_TOKEN" ]; then
+            echo "Supabase secrets not configured yet — skipping keep-alive ping gracefully."
+            exit 0
+          fi
+          curl -sfS -X POST "${SUPABASE_URL%/}/rest/v1/rpc/mitrack_ping" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "x-mitrack-token: $MITRACK_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo ""
+          echo "Keep-alive ping succeeded."

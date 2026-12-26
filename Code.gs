@@ -19,11 +19,18 @@
  * - action=GET_LIBRARY (GET): Quét tab Thu_Vien_Bai_Tap (hỗ trợ lọc theo tham số q).
  * - action=BATCH_SYNC (POST): Gom toàn bộ payload thay đổi gửi 1 lần, hỗ trợ client_sheet_id riêng từng khách.
  * - Chạy hàm setupUsersAuthSheet() 1 lần trong Apps Script để tạo sẵn tab Users_Auth.
+ * v8 — SECONDARY SHEETS BRIDGE (EXPORT_REPORT, MEAL_PLAN, NUTRITION_LOGS & 45K CHUNKING):
+ * - action=EXPORT_REPORT (POST): Writes Workout Logs, Meal_Plan cells, and Nutrition_Logs rows to Google Sheets.
+ * - Also accepts nutritionConfig / nutritionLogs / mealPlanCells in BATCH_SYNC (backward compatible).
+ * - Automatically chunks App_State_DB across columns E.. when JSON exceeds 45,000 chars (never drops legacy A1).
  */
 
-const BRIDGE_VERSION = 7;
+const BRIDGE_VERSION = 8;
 const DEFAULT_CLIENT_ID = 'be-mi';
 const CLIENTS_DB_SHEET = 'App_Clients_DB';
+const NUTRITION_DB_SHEET = 'App_Nutrition_DB';
+const MEAL_PLAN_SHEET = 'Meal_Plan';
+const NUTRITION_LOGS_SHEET = 'Nutrition_Logs';
 const USERS_AUTH_SHEET = 'Users_Auth';
 const EXERCISE_LIB_SHEET = 'Thu_Vien_Bai_Tap';
 const EXTERNAL_LIBRARY_SHEET_ID = '1JCG9WVhuVtt-XWa5XVJNAdi9NPuNhLR3yVw2ZlKOaUs';
@@ -386,17 +393,16 @@ function doGet(e) {
     let updatedAt = '';
 
     if (isLegacy) {
-      const dbSheet = getOrCreateSheet(ss, 'App_State_DB');
-      const rawJson = dbSheet.getRange('A1').getValue();
-      if (!forceSheet && rawJson && typeof rawJson === 'string' && rawJson.trim() !== '') {
-        parsedState = JSON.parse(rawJson);
-      }
-      updatedAt = dbSheet.getRange('B1').getValue() || '';
+      const legacy = readLegacyAppState(ss);
+      if (!forceSheet && legacy.state) parsedState = legacy.state;
+      updatedAt = legacy.updatedAt || '';
     } else {
       const stored = readClientState(ss, clientId);
       if (!forceSheet && stored) parsedState = stored.state;
       updatedAt = stored ? stored.updatedAt : '';
     }
+
+    const nutritionSnap = readNutritionSnapshot(ss, clientId);
 
     // Bé Mi: tự dò tab Macro 3 / Target load như cũ. Khách khác: chỉ quét tab được chỉ định rõ.
     let scanResult = { weeks: [], stats: { sheetFound: false, skipped: true } };
@@ -410,6 +416,8 @@ function doGet(e) {
       multiClient: true,
       clientId: clientId,
       appState: parsedState,
+      nutritionConfig: nutritionSnap ? nutritionSnap.config : null,
+      nutritionLogs: nutritionSnap ? nutritionSnap.logs : null,
       macroWeeks: scanResult.weeks,
       scannedAnchors: targetLoadScan ? targetLoadScan.anchors : null,
       e1rmHistory: targetLoadScan ? targetLoadScan.history : [],
@@ -448,38 +456,170 @@ function doPost(e) {
     const sheetIdToOpen = payload.client_sheet_id || (authClaims && authClaims.client_sheet_id) || '';
     const ss = resolveTargetSpreadsheet(activeSs, sheetIdToOpen);
     const clientId = normalizeClientId(payload.clientId);
+    const clientLabel = payload.clientName || clientId;
     const isLegacy = clientId === DEFAULT_CLIENT_ID;
 
     if (payload.appState) {
       if (isLegacy) {
         saveFullAppState(ss, payload.appState);
       } else {
-        saveClientState(ss, clientId, payload.clientName || clientId, payload.appState);
+        saveClientState(ss, clientId, clientLabel, payload.appState);
       }
     }
 
     if (payload.flatLogs && Array.isArray(payload.flatLogs) && payload.flatLogs.length > 0) {
-      const logSheetName = isLegacy ? 'App_Workout_Logs' : clientLogSheetName(clientId, payload.clientName);
+      const logSheetName = isLegacy ? 'App_Workout_Logs' : clientLogSheetName(clientId, clientLabel);
       logWorkoutSets(ss, payload.flatLogs, logSheetName);
+    }
+
+    if (payload.nutritionConfig || payload.nutritionLogs) {
+      saveNutritionSnapshot(ss, clientId, clientLabel, payload.nutritionConfig || null, payload.nutritionLogs || null);
+    }
+
+    if (payload.mealPlanCells && Array.isArray(payload.mealPlanCells) && payload.mealPlanCells.length > 0) {
+      const mealTab = isLegacy ? MEAL_PLAN_SHEET : ('Meal_Plan - ' + safeTabSuffix(clientLabel, clientId));
+      writeMealPlanCells(ss, mealTab, payload.mealPlanCells);
+    }
+
+    if (payload.nutritionLogs && typeof payload.nutritionLogs === 'object') {
+      const nLogTab = isLegacy ? NUTRITION_LOGS_SHEET : ('Nutrition - ' + safeTabSuffix(clientLabel, clientId));
+      writeNutritionLogsSheet(ss, nLogTab, payload.nutritionLogs);
     }
 
     return jsonOutput({
       status: 'ok',
       bridgeVersion: BRIDGE_VERSION,
+      action: action,
       clientId: clientId,
       syncedCount: Array.isArray(payload.pendingQueue) ? payload.pendingQueue.length : 0,
       syncedAt: new Date().toISOString(),
-      message: 'Batch synced successfully'
+      message: action === 'EXPORT_REPORT' ? 'Report exported to Google Sheets' : 'Batch synced successfully'
     });
   } catch (err) {
     return jsonOutput({ status: 'error', bridgeVersion: BRIDGE_VERSION, message: err.toString() });
   }
 }
 
+function safeTabSuffix(name, fallback) {
+  const base = String(name || fallback || 'Client').replace(/[\[\]\*\?\/\\:]/g, ' ').trim().substring(0, 50);
+  return base || 'Client';
+}
+
+function readLegacyAppState(ss) {
+  const dbSheet = getOrCreateSheet(ss, 'App_State_DB');
+  const updatedAt = dbSheet.getRange('B1').getValue() || '';
+  const chunkCount = parseInt(dbSheet.getRange('D1').getValue(), 10) || 0;
+  if (chunkCount > 0) {
+    const chunks = dbSheet.getRange(1, 5, 1, chunkCount).getValues()[0];
+    const joined = chunks.map(function(c) { return String(c || ''); }).join('');
+    if (joined.trim()) return { state: JSON.parse(joined), updatedAt: updatedAt };
+  }
+  const rawJson = dbSheet.getRange('A1').getValue();
+  if (rawJson && typeof rawJson === 'string' && rawJson.trim() !== '') {
+    return { state: JSON.parse(rawJson), updatedAt: updatedAt };
+  }
+  return { state: null, updatedAt: updatedAt };
+}
+
 function saveFullAppState(ss, appStateObj) {
   const dbSheet = getOrCreateSheet(ss, 'App_State_DB');
-  dbSheet.getRange('A1').setValue(JSON.stringify(appStateObj));
-  dbSheet.getRange('B1').setValue(new Date().toLocaleString('vi-VN'));
+  const json = JSON.stringify(appStateObj);
+  const ts = new Date().toLocaleString('vi-VN');
+  if (json.length <= CELL_CHUNK_SIZE) {
+    dbSheet.getRange('A1').setValue(json);
+    dbSheet.getRange('B1').setValue(ts);
+    dbSheet.getRange('D1').setValue(0);
+    return;
+  }
+  const chunks = [];
+  for (let i = 0; i < json.length; i += CELL_CHUNK_SIZE) {
+    chunks.push(json.substring(i, i + CELL_CHUNK_SIZE));
+  }
+  const lastCol = dbSheet.getLastColumn();
+  if (lastCol >= 5) dbSheet.getRange(1, 5, 1, lastCol - 4).clearContent();
+  dbSheet.getRange('A1').setValue('');
+  dbSheet.getRange('B1').setValue(ts);
+  dbSheet.getRange('D1').setValue(chunks.length);
+  dbSheet.getRange(1, 5, 1, chunks.length).setNumberFormat('@').setValues([chunks]);
+}
+
+function getNutritionDbSheet(ss) {
+  const sheet = getOrCreateSheet(ss, NUTRITION_DB_SHEET);
+  if (sheet.getLastRow() < 1) {
+    sheet.getRange(1, 1, 1, 5).setValues([['Client ID', 'Name', 'Updated At', 'Chunks', 'JSON Payload']]).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function readNutritionSnapshot(ss, clientId) {
+  try {
+    const sheet = ss.getSheetByName(NUTRITION_DB_SHEET);
+    if (!sheet) return null;
+    const row = findClientRow(sheet, clientId);
+    if (row === -1) return null;
+    const chunkCount = parseInt(sheet.getRange(row, 4).getValue(), 10) || 0;
+    if (chunkCount <= 0) return null;
+    const chunks = sheet.getRange(row, 5, 1, chunkCount).getValues()[0];
+    const raw = chunks.map(function(c) { return String(c || ''); }).join('');
+    return raw.trim() ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveNutritionSnapshot(ss, clientId, clientName, configObj, logsObj) {
+  const sheet = getNutritionDbSheet(ss);
+  let row = findClientRow(sheet, clientId);
+  if (row === -1) row = Math.max(2, sheet.getLastRow() + 1);
+  const existing = readNutritionSnapshot(ss, clientId) || {};
+  const merged = {
+    config: configObj || existing.config || null,
+    logs: logsObj || existing.logs || {}
+  };
+  const json = JSON.stringify(merged);
+  const chunks = [];
+  for (let i = 0; i < json.length; i += CELL_CHUNK_SIZE) chunks.push(json.substring(i, i + CELL_CHUNK_SIZE));
+  if (chunks.length === 0) chunks.push('{}');
+  const lastCol = sheet.getLastColumn();
+  if (lastCol >= 5) sheet.getRange(row, 5, 1, lastCol - 4).clearContent();
+  sheet.getRange(row, 1, 1, 4).setValues([[clientId, clientName || clientId, new Date().toISOString(), chunks.length]]);
+  sheet.getRange(row, 5, 1, chunks.length).setNumberFormat('@').setValues([chunks]);
+}
+
+function writeMealPlanCells(ss, tabName, cells) {
+  const sheet = getOrCreateSheet(ss, tabName || MEAL_PLAN_SHEET);
+  sheet.clearContents();
+  cells.forEach(function(cell) {
+    if (!cell || !cell.rangeA1) return;
+    const parts = String(cell.rangeA1).split('!');
+    const a1 = parts.length > 1 ? parts[1] : parts[0];
+    sheet.getRange(a1).setValue(String(cell.value == null ? '' : cell.value));
+  });
+}
+
+function writeNutritionLogsSheet(ss, tabName, logsMap) {
+  const sheet = getOrCreateSheet(ss, tabName || NUTRITION_LOGS_SHEET);
+  sheet.clearContents();
+  const headers = ['Date', 'Water (ml)', 'Steps', 'Completed Meals', 'Swapped Medium-Fat Meals', 'Updated At'];
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  const dates = Object.keys(logsMap || {}).sort();
+  if (dates.length === 0) return;
+  const rows = dates.map(function(dKey) {
+    const entry = logsMap[dKey] || {};
+    const meals = entry.meals || {};
+    const mealKeys = Object.keys(meals);
+    const doneMeals = mealKeys.filter(function(k) { return meals[k] && meals[k].done; });
+    const swappedMeals = mealKeys.filter(function(k) { return meals[k] && meals[k].swapMediumFat; });
+    return [
+      dKey,
+      Number(entry.waterMl) || 0,
+      Number(entry.steps) || 0,
+      doneMeals.join(', '),
+      swappedMeals.join(', '),
+      entry.updatedAt || ''
+    ];
+  });
+  sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
 }
 
 /**

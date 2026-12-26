@@ -1,0 +1,793 @@
+/**
+ * Workout view — week/day selector, session card, quick toggles, Set Logger modal,
+ * Bonus Saturday presets, and live session edit/reorder/bulk delete with soft-delete tombstones.
+ */
+import { RPE_MATRIX, makeLogs, mkEx } from '../../data/defaultProgram.js';
+import {
+  ensureExerciseLibraryLoaded,
+  getLoadedBaseLibrary,
+  mergeLibraryLists,
+  findLibraryEntryInList
+} from '../../data/libraryMeta.js';
+import {
+  ctx,
+  escapeHtml,
+  clientName,
+  getCurrentWeek,
+  getCurrentSession,
+  persistNavState,
+  saveStateLocal,
+  queueSessionDelta,
+  queueAnchorDelta,
+  queueE1RMDelta,
+  showToast,
+  triggerRenderAll
+} from '../../state/appContext.js';
+import { recomputeAllAnchorStats } from '../../services/syncEngine.js';
+
+let activeLoggerExerciseId = null;
+let loggerLoadStep = 2.5;
+let tempSetLogs = [];
+let deleteArmedUntil = 0;
+
+export let isSessionEditMode = false;
+const selectedDeleteIds = new Set();
+let bulkDeleteArmedUntil = 0;
+let quickDeleteArmedId = null;
+let quickDeleteArmedUntil = 0;
+
+export function resetWorkoutEditState() {
+  isSessionEditMode = false;
+  selectedDeleteIds.clear();
+  bulkDeleteArmedUntil = 0;
+  quickDeleteArmedId = null;
+  quickDeleteArmedUntil = 0;
+}
+
+export function renderWeekAndDays() {
+  const weekSel = document.getElementById('weekSelector');
+  if (!weekSel) return;
+  weekSel.innerHTML = ctx.appState.weeks.map((w) =>
+    `<option value="${escapeHtml(w.id)}" ${w.id === ctx.appState.selectedWeekId ? 'selected' : ''}>${escapeHtml(w.label)}</option>`
+  ).join('');
+
+  const week = getCurrentWeek();
+  if (!week) return;
+  const hasSaturday = week.sessions.some((s) => s.dayOrder === 6 || /^(Thứ 7|Sat)/i.test(s.dayShort || ''));
+
+  const dayRow = document.getElementById('daySelectorRow');
+  const chipsHtml = week.sessions.map((s, idx) => {
+    const isSelected = idx === ctx.appState.selectedDayIndex;
+    const doneCount = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
+    const isAllDone = s.exercises.length > 0 && doneCount === s.exercises.length;
+    return `
+      <button onclick="handleDayChange(${idx})" class="day-chip ${isSelected ? 'active' : ''}">
+        <span>${escapeHtml(s.dayShort)}</span>
+        ${isAllDone ? '<span class="day-chip-check">✓</span>' : ''}
+      </button>
+    `;
+  }).join('');
+
+  const satChipHtml = hasSaturday
+    ? ''
+    : '<button id="addSaturdayChipBtn" onclick="openSaturdayModal()" class="day-chip bonus">+ Sat</button>';
+
+  dayRow.innerHTML = chipsHtml + satChipHtml;
+}
+
+export function handleWeekChange(weekId) {
+  resetWorkoutEditState();
+  ctx.appState.selectedWeekId = weekId;
+  ctx.appState.selectedDayIndex = 0;
+  persistNavState(true);
+  saveStateLocal(false);
+  triggerRenderAll();
+}
+
+export function handleDayChange(dayIdx) {
+  resetWorkoutEditState();
+  ctx.appState.selectedDayIndex = dayIdx;
+  persistNavState(true);
+  saveStateLocal(false);
+  triggerRenderAll();
+}
+
+export function renderActiveSession() {
+  const session = getCurrentSession();
+  if (!session) return;
+
+  document.getElementById('sessionDateLabel').textContent = session.dateLabel || session.dayShort;
+  document.getElementById('sessionTitleLabel').textContent = session.title;
+  document.getElementById('sessionFocusLabel').textContent = session.focus;
+
+  const totalEx = session.exercises.length;
+  const completedEx = session.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
+  const pct = totalEx > 0 ? Math.round((completedEx / totalEx) * 100) : 0;
+
+  document.getElementById('sessionProgressBadge').textContent = `${completedEx}/${totalEx} done`;
+  document.getElementById('sessionProgressBar').style.width = `${pct}%`;
+
+  const validIds = new Set(session.exercises.map((ex) => ex.id));
+  Array.from(selectedDeleteIds).forEach((id) => {
+    if (!validIds.has(id)) selectedDeleteIds.delete(id);
+  });
+  if (totalEx === 0 && isSessionEditMode) {
+    isSessionEditMode = false;
+    selectedDeleteIds.clear();
+  }
+
+  const editBtn = document.getElementById('toggleEditModeBtn');
+  if (editBtn) {
+    editBtn.classList.toggle('edit-active', isSessionEditMode);
+    editBtn.innerHTML = isSessionEditMode
+      ? '<span>✓</span><span>Done</span>'
+      : '<span>✏️</span><span>Edit / Remove</span>';
+  }
+
+  const bulkBar = document.getElementById('bulkEditBar');
+  if (bulkBar) {
+    bulkBar.classList.toggle('hidden', !isSessionEditMode);
+    if (isSessionEditMode) {
+      const selCount = selectedDeleteIds.size;
+      const countEl = document.getElementById('bulkSelectedCount');
+      if (countEl) countEl.textContent = `Selected ${selCount}/${totalEx}`;
+      const delBtn = document.getElementById('bulkDeleteConfirmBtn');
+      if (delBtn) {
+        const isArmed = Date.now() < bulkDeleteArmedUntil && selCount > 0;
+        delBtn.disabled = selCount === 0;
+        delBtn.style.opacity = selCount === 0 ? '0.45' : '1';
+        delBtn.classList.toggle('armed', isArmed);
+        delBtn.textContent = isArmed ? `✓ Confirm delete (${selCount})` : `🗑 Delete (${selCount})`;
+      }
+    }
+  }
+
+  const container = document.getElementById('exerciseListContainer');
+  const activeName = clientName();
+  const activeNameUpper = activeName.toUpperCase();
+  if (session.exercises.length === 0) {
+    container.innerHTML = `
+      <div class="card" style="text-align:center;padding:24px 16px;">
+        <p style="margin:0;font-size:14px;font-weight:800;color:var(--mocha);">No exercises in this session yet</p>
+        <p style="margin:4px 0 0;font-size:12px;color:var(--cocoa);">Tap "📚 Browse Library (238)", "+ Add", or "${escapeHtml(activeName)} — Add extra exercise" to get started.</p>
+      </div>
+    `;
+  } else {
+    const nowMs = Date.now();
+    container.innerHTML = session.exercises.map((ex, idx) => {
+      const logs = ex.logs || [];
+      const doneSets = logs.filter((l) => l.done).length;
+      const totalSets = logs.length || ex.sets;
+      const isComplete = totalSets > 0 && doneSets === totalSets;
+      const loadText = ex.unit === 'BW' ? 'BW' : `${ex.load} kg`;
+      const isMobEx = !!ex.isMobility || /^MOB-/i.test(ex.libCode || '') || String(ex.target || '').toUpperCase() === 'MOBILITY';
+      const isSelectedDel = isSessionEditMode && selectedDeleteIds.has(ex.id);
+      const isQuickArmed = quickDeleteArmedId === ex.id && nowMs < quickDeleteArmedUntil;
+
+      const quickSetPillsHtml = isSessionEditMode ? '' : logs.map((l, sIdx) => {
+        const isLast = sIdx === logs.length - 1;
+        const repStr = `${l.reps}${ex.plusSet && isLast ? '+' : ''}`;
+        const weightStr = ex.unit === 'BW' ? 'BW' : `${l.load}`;
+        return `
+          <button type="button" onclick="event.stopPropagation(); quickToggleSet('${ex.id}', ${sIdx})" class="quick-set-pill ${l.done ? 'done' : ''}" title="Tap to quick toggle Set ${l.set}">
+            <span>${l.done ? '✓' : '○'}</span>
+            <span>S${l.set}: ${weightStr}×${repStr}</span>
+          </button>
+        `;
+      }).join('');
+
+      const editControlsHtml = isSessionEditMode ? `
+        <div class="ex-edit-controls" onclick="event.stopPropagation()">
+          <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--mocha);cursor:pointer;">
+            <input type="checkbox" ${isSelectedDel ? 'checked' : ''} onchange="toggleExerciseDeleteSelect('${ex.id}')" style="width:18px;height:18px;accent-color:var(--danger);">
+            <span>Select</span>
+          </label>
+          <div class="ex-edit-btns">
+            <button type="button" onclick="moveExerciseInSession('${ex.id}', -1)" class="mini-ctrl-btn" ${idx === 0 ? 'disabled' : ''} title="Move up">▲</button>
+            <button type="button" onclick="moveExerciseInSession('${ex.id}', 1)" class="mini-ctrl-btn" ${idx === totalEx - 1 ? 'disabled' : ''} title="Move down">▼</button>
+            <button type="button" onclick="openAddExerciseModal(false, 'LIBRARY', '${ex.id}')" class="mini-ctrl-btn">🔄 Swap</button>
+            <button type="button" onclick="quickDeleteExercise('${ex.id}')" class="mini-ctrl-btn danger ${isQuickArmed ? 'armed' : ''}">${isQuickArmed ? 'Confirm?' : '🗑 Delete'}</button>
+          </div>
+        </div>
+      ` : '';
+
+      const cardClick = isSessionEditMode ? `toggleExerciseDeleteSelect('${ex.id}')` : `openSetLoggerModal('${ex.id}')`;
+
+      return `
+        <article onclick="${cardClick}" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
+          <div class="ex-top">
+            <div class="min-w-0" style="flex:1;">
+              <div class="tag-row">
+                <span class="ex-idx">#${idx + 1}</span>
+                <span class="tag">${escapeHtml(ex.target)}</span>
+                ${isMobEx ? '<span class="tag tag-mob">MOBILITY</span>' : ''}
+                ${ex.libCode ? `<span class="tag tag-code">${escapeHtml(ex.libCode)}</span>` : ''}
+                ${ex.plusSet ? '<span class="tag tag-dark">PLUS (+)</span>' : ''}
+                ${ex.addedByMi ? `<span class="tag tag-mi">ADDED BY ${escapeHtml(activeNameUpper)}</span>` : ''}
+              </div>
+              <h3 class="ex-name">${escapeHtml(ex.name)}</h3>
+            </div>
+            <div class="ex-meta-right">
+              <div class="ex-scheme">${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} <span class="ex-scheme-load">@ ${loadText}</span></div>
+              <div class="ex-done-pill ${isComplete ? 'is-done' : ''}">${doneSets}/${totalSets} sets</div>
+            </div>
+          </div>
+          ${quickSetPillsHtml ? `<div class="quick-sets-row">${quickSetPillsHtml}</div>` : ''}
+          ${ex.note && !isSessionEditMode ? `<div class="ex-note-box"><strong>Note:</strong> ${escapeHtml(ex.note)}</div>` : ''}
+          ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">✍️ ${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</div>` : ''}
+          ${isSessionEditMode ? editControlsHtml : `
+            <div class="ex-footer-row">
+              <span style="font-size:11px;font-weight:700;color:var(--cocoa);">${ex.libCode ? '📘 Cues inside' : 'Tap to log sets'}</span>
+              <span class="edit-link-hint">Log sets / RPE →</span>
+            </div>
+          `}
+        </article>
+      `;
+    }).join('');
+  }
+
+  document.getElementById('cardioTextLabel').textContent = session.cardio || '10 min post-workout stretching';
+  const cardioBtn = document.getElementById('cardioToggleBtn');
+  if (session.cardioDone) {
+    cardioBtn.textContent = '✓ Done';
+    cardioBtn.style.background = 'var(--sage)';
+    cardioBtn.style.borderColor = 'var(--sage)';
+    cardioBtn.style.color = '#FFFFFF';
+  } else {
+    cardioBtn.textContent = 'Complete';
+    cardioBtn.style.background = 'var(--glazed)';
+    cardioBtn.style.borderColor = 'var(--honey)';
+    cardioBtn.style.color = 'var(--mocha)';
+  }
+}
+
+export function detectMainLiftKey(name) {
+  const upper = String(name || '').toUpperCase();
+  if (upper.indexOf('DEADLIFT') !== -1 && !/(RDL|ROMANIAN|STIFF|TRAP BAR|\bDB\b|DUMBBELL|\bKB\b|KETTLEBELL|SINGLE-LEG|B-STANCE|SUITCASE)/.test(upper)) return 'DEADLIFT';
+  if (upper.indexOf('HIP THRUST') !== -1) return 'HIP THRUST';
+  if (upper.indexOf('SQUAT') !== -1 && !/(SPLIT|GOBLET|SPANISH|SISSY|FROG|COSSACK|JUMP|HACK)/.test(upper)) return 'SQUAT';
+  if (upper.indexOf('BENCH PRESS') !== -1 && !/(\bDB\b|DUMBBELL|CLOSE-GRIP)/.test(upper)) return 'BENCH PRESS';
+  return null;
+}
+
+export function softDeleteE1RMEntry(entryId) {
+  if (!Array.isArray(ctx.appState.e1rmHistory)) return;
+  const idx = ctx.appState.e1rmHistory.findIndex((h) => h.entryId === entryId);
+  if (idx < 0) return;
+  const prev = ctx.appState.e1rmHistory[idx];
+  const updated = { ...prev, deleted: true, updatedAtMs: Date.now() };
+  ctx.appState.e1rmHistory[idx] = updated;
+  recomputeAllAnchorStats(ctx.appState);
+  queueE1RMDelta(updated);
+  if (prev.lift) queueAnchorDelta(prev.lift);
+}
+
+export function updateEstimated1RMFromExercise(ex) {
+  const key = detectMainLiftKey(ex.name);
+  if (!key || !ctx.appState.anchors[key]) return;
+  if (!Array.isArray(ctx.appState.e1rmHistory)) ctx.appState.e1rmHistory = [];
+
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  const entryId = `${week ? week.id : 'W'}__${ex.id}`;
+  const doneLogs = (ex.logs || []).filter((l) => l.done && l.load > 0 && l.reps >= 1 && l.reps <= 12 && l.rpe >= 5);
+
+  if (doneLogs.length === 0) {
+    softDeleteE1RMEntry(entryId);
+    return;
+  }
+
+  let bestSet = null;
+  let bestE1rm = 0;
+  doneLogs.forEach((l) => {
+    const rpeRounded = Math.round(Number(l.rpe) * 2) / 2;
+    const row = RPE_MATRIX[String(rpeRounded)] || RPE_MATRIX['8'];
+    const pct = row[l.reps - 1] || 0.8;
+    const est1rm = Math.round((l.load / pct) * 10) / 10;
+    if (est1rm > bestE1rm) {
+      bestE1rm = est1rm;
+      bestSet = l;
+    }
+  });
+
+  if (bestSet && bestE1rm > 0) {
+    let dateText = new Date().toLocaleDateString('en-GB');
+    let sortKey = parseInt(new Date().toISOString().slice(0, 10).replace(/-/g, ''), 10);
+    const dm = String(session?.dayShort || '').match(/(\d{1,2})\/(\d{1,2})/);
+    if (dm) {
+      const dd = dm[1].padStart(2, '0');
+      const mm = dm[2].padStart(2, '0');
+      dateText = `${dd}/${mm}/2026`;
+      sortKey = parseInt(`2026${mm}${dd}`, 10);
+    }
+
+    const record = {
+      entryId,
+      date: dateText,
+      sortKey,
+      lift: key,
+      load: bestSet.load,
+      reps: bestSet.reps,
+      rpe: bestSet.rpe,
+      e1rm: bestE1rm,
+      source: 'app',
+      deleted: false,
+      updatedAtMs: Date.now()
+    };
+    const existingIdx = ctx.appState.e1rmHistory.findIndex((h) => h.entryId === entryId);
+    if (existingIdx >= 0) ctx.appState.e1rmHistory[existingIdx] = record;
+    else ctx.appState.e1rmHistory.push(record);
+
+    recomputeAllAnchorStats(ctx.appState);
+    queueE1RMDelta(record);
+    queueAnchorDelta(key);
+  }
+}
+
+export function quickToggleSet(exId, setIdx) {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const ex = session.exercises.find((item) => item.id === exId);
+  if (!ex || !ex.logs || !ex.logs[setIdx]) return;
+
+  ex.logs[setIdx].done = !ex.logs[setIdx].done;
+  ex.logs[setIdx].updatedAtMs = Date.now();
+  ex.updatedAtMs = Date.now();
+  updateEstimated1RMFromExercise(ex);
+  queueSessionDelta(week, session);
+  triggerRenderAll();
+
+  if (ex.logs[setIdx].done && navigator.vibrate) navigator.vibrate(25);
+}
+
+export function toggleCardioDone() {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  session.cardioDone = !session.cardioDone;
+  queueSessionDelta(week, session);
+  renderActiveSession();
+}
+
+function computeSaturdayDateShort(week) {
+  const dayNames = {};
+  (week.sessions || []).forEach((s) => {
+    const m = String(s.dayShort || '').match(/(\d{1,2})\/(\d{1,2})/);
+    if (m) dayNames[s.dayOrder] = { d: parseInt(m[1], 10), mo: parseInt(m[2], 10) };
+  });
+  let base = null; let offset = 0;
+  if (dayNames[5]) { base = dayNames[5]; offset = 1; }
+  else if (dayNames[4]) { base = dayNames[4]; offset = 2; }
+  else if (dayNames[3]) { base = dayNames[3]; offset = 3; }
+  else if (dayNames[2]) { base = dayNames[2]; offset = 4; }
+  else if (dayNames[1]) { base = dayNames[1]; offset = 5; }
+  if (!base) return 'Sat';
+  const dt = new Date(2026, base.mo - 1, base.d + offset);
+  return `Sat (${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')})`;
+}
+
+export function openSaturdayModal() {
+  const week = getCurrentWeek();
+  if (!week) return;
+  const satShort = computeSaturdayDateShort(week);
+  document.getElementById('saturdayModalSubtitle').textContent = `Add session for ${clientName()} • ${satShort} • ${week.blockName || 'Block 1'} Week ${week.weekNumber || 1}`;
+  document.getElementById('saturdayModal').classList.remove('hidden');
+}
+
+export function closeSaturdayModal() {
+  document.getElementById('saturdayModal').classList.add('hidden');
+}
+
+export function createSaturdaySession(presetKey) {
+  const week = getCurrentWeek();
+  if (!week) return;
+  if (week.sessions.some((s) => s.dayOrder === 6 || /^(Thứ 7|Sat)/i.test(s.dayShort || ''))) {
+    closeSaturdayModal();
+    return;
+  }
+
+  const dayShort = computeSaturdayDateShort(week);
+  const datePart = (dayShort.match(/\(([^)]+)\)/) || [])[1] || '';
+  const dateLabel = `${datePart ? `Sat, ${datePart}` : 'Saturday'} • ${week.blockName || 'Block 1'} • Week ${week.weekNumber || 1}`;
+  const uid = Date.now();
+
+  let title = 'BONUS SATURDAY';
+  let focus = 'Light bonus session • 2–3 RIR';
+  let cardio = '15 min easy walk';
+  let exercises = [];
+
+  if (presetKey === 'GLUTE_PUMP') {
+    title = 'GLUTE PUMP (SAT)';
+    focus = 'Glute & Upper Glute isolation • Light 2–3 RIR';
+    cardio = 'Hip stretching & 15 min easy walk';
+    exercises = [
+      mkEx(`EX_SAT_${uid}_1`, 'CABLE GLUTE KICKBACK', 'UPPER GLUTE', 3, 12, true, 24, 'kg', 60, 'Slow tempo, feel upper glutes', 7.5),
+      mkEx(`EX_SAT_${uid}_2`, 'HIP ABDUCTION', 'UPPER GLUTE', 3, 15, true, 36, 'kg', 60, 'Hold peak squeeze 1 sec per rep', 7.5),
+      mkEx(`EX_SAT_${uid}_3`, 'HIP THRUST', 'GLUTE', 3, 15, true, 100, 'kg', 90, 'Kas Glute Bridge / Light pump', 7.5)
+    ];
+  } else if (presetKey === 'BACK_POSTURE') {
+    title = 'BACK & POSTURE (SAT)';
+    focus = 'Mid-Back, Lats & Rear Delts • 2–3 RIR';
+    cardio = '15 min incline walk post-workout';
+    exercises = [
+      mkEx(`EX_SAT_${uid}_1`, 'SEATED CABLE ROW', 'MID BACK & TRAPS', 3, 12, true, 24, 'kg', 90, 'Squeeze shoulder blades hard', 7.5),
+      mkEx(`EX_SAT_${uid}_2`, 'CABLE PULLOVER', 'LAT', 3, 12, true, 20, 'kg', 60, 'Deep stretch through lats', 7.5),
+      mkEx(`EX_SAT_${uid}_3`, 'REAR DELT FLYES', 'REAR DELT', 3, 15, true, 10, 'kg', 60, '', 7.5)
+    ];
+  } else if (presetKey === 'CARDIO_CORE') {
+    title = 'CARDIO & CORE (SAT)';
+    focus = 'Active Recovery • Zone 2 Cardio & Core';
+    cardio = 'Zone 2 Incline Walk (25–30 min • HR 120–130 bpm)';
+    exercises = [
+      mkEx(`EX_SAT_${uid}_1`, 'BENCH LEG RAISES', 'ABS & HIP FLEXOR', 3, 15, false, 0, 'BW', 60, 'Control lowering tempo', 7.5),
+      mkEx(`EX_SAT_${uid}_2`, 'DRAGON FLAG', 'ABS & HIP FLEXOR', 3, 6, false, 0, 'BW', 60, 'Brace lower abs tightly', 8.0)
+    ];
+  } else {
+    title = 'CUSTOM SESSION (SAT)';
+    focus = `${clientName()} chooses bonus exercises freely`;
+    cardio = '10 min post-workout stretching';
+  }
+
+  const newSession = {
+    id: `S_SAT_${uid}`,
+    dayOrder: 6,
+    dayShort,
+    dateLabel,
+    title,
+    focus,
+    cardio,
+    cardioDone: false,
+    isCustomSaturday: true,
+    updatedAtMs: uid,
+    exercises
+  };
+  week.sessions.push(newSession);
+  week.sessions.sort((a, b) => (a.dayOrder || 99) - (b.dayOrder || 99));
+
+  const satIdx = week.sessions.findIndex((s) => s.id === newSession.id);
+  ctx.appState.selectedDayIndex = satIdx >= 0 ? satIdx : 0;
+
+  closeSaturdayModal();
+  persistNavState(true);
+  queueSessionDelta(week, newSession);
+  triggerRenderAll();
+  showToast(`Added ${dayShort}: ${title}`);
+}
+
+export function removeCustomSaturdaySession(sessionIdx) {
+  const week = getCurrentWeek();
+  if (!week || !week.sessions[sessionIdx]) return;
+  const removed = week.sessions.splice(sessionIdx, 1)[0];
+  if (ctx.appState.selectedDayIndex >= week.sessions.length) {
+    ctx.appState.selectedDayIndex = Math.max(0, week.sessions.length - 1);
+  }
+  const now = Date.now();
+  removed.deletedAtMs = now;
+  removed.updatedAtMs = now;
+  persistNavState(true);
+  saveStateLocal(true);
+  if (ctx.syncEngine) {
+    ctx.syncEngine.queueDelta('session', `${week.id}::${removed.id}`, ctx.activeClientId, {
+      week: { id: week.id, weekNumber: week.weekNumber, label: week.label, blockName: week.blockName },
+      session: removed,
+      updatedAtMs: now
+    });
+  }
+  triggerRenderAll();
+  showToast(`Removed ${removed.dayShort} session`);
+}
+
+function renderCueDetails(ex) {
+  const cueDetails = document.getElementById('loggerCueDetails');
+  if (!cueDetails) return;
+  const allItems = mergeLibraryLists(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary());
+  const libEntry = findLibraryEntryInList(ex, allItems);
+  if (libEntry && (libEntry.cue || libEntry.bio)) {
+    cueDetails.open = false;
+    cueDetails.removeAttribute?.('open');
+    document.getElementById('loggerCueCode').textContent = `${libEntry.code} • ${libEntry.group || ''}`;
+    document.getElementById('loggerCueBody').innerHTML = `
+      ${libEntry.profile ? `<div style="margin-bottom:4px;"><strong>Resistance Profile:</strong> ${escapeHtml(libEntry.profile)}</div>` : ''}
+      ${libEntry.bio ? `<div style="margin-bottom:4px;"><strong>Biomechanics:</strong> ${escapeHtml(libEntry.bio)}</div>` : ''}
+      ${libEntry.cue ? `<div>${escapeHtml(libEntry.cue)}</div>` : ''}
+    `;
+    cueDetails.classList.remove('hidden');
+  } else {
+    cueDetails.classList.add('hidden');
+  }
+}
+
+export function openSetLoggerModal(exId) {
+  const session = getCurrentSession();
+  if (!session) return;
+  const ex = session.exercises.find((item) => item.id === exId);
+  if (!ex) return;
+
+  activeLoggerExerciseId = exId;
+  deleteArmedUntil = 0;
+  const delBtn = document.getElementById('deleteExerciseBtn');
+  delBtn.textContent = 'Delete';
+  delBtn.classList.remove('armed');
+
+  tempSetLogs = structuredClone(ex.logs || makeLogs(ex.sets, ex.load, ex.reps, 8.0));
+  tempSetLogs._plusSet = !!ex.plusSet;
+
+  document.getElementById('loggerTargetBadge').textContent = ex.target;
+  document.getElementById('loggerPlusBadge').classList.toggle('hidden', !ex.plusSet);
+  document.getElementById('loggerExerciseName').textContent = ex.name;
+  const loadText = ex.unit === 'BW' ? 'BW' : `${ex.load} kg`;
+  document.getElementById('loggerPrescribedMeta').textContent = `Target: ${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} @ ${loadText}`;
+  document.getElementById('loggerTraineeNote').value = ex.traineeNote || '';
+  const noteLabelEl = document.getElementById('loggerTraineeNoteLabel');
+  if (noteLabelEl) noteLabelEl.textContent = `${clientName()}'s session notes`;
+
+  const noteBox = document.getElementById('loggerCoachNoteBox');
+  if (ex.note) {
+    noteBox.classList.remove('hidden');
+    document.getElementById('loggerCoachNoteText').textContent = ex.note;
+  } else {
+    noteBox.classList.add('hidden');
+  }
+
+  renderCueDetails(ex);
+  ensureExerciseLibraryLoaded().then(() => {
+    if (activeLoggerExerciseId === ex.id) renderCueDetails(ex);
+  }).catch(() => {});
+
+  renderLoggerSetRows();
+  document.getElementById('setLoggerModal').classList.remove('hidden');
+}
+
+export function closeSetLoggerModal() {
+  document.getElementById('setLoggerModal').classList.add('hidden');
+  activeLoggerExerciseId = null;
+  deleteArmedUntil = 0;
+}
+
+export function setLoggerLoadStep(step) {
+  loggerLoadStep = step;
+  document.getElementById('stepOpt2_5').classList.toggle('active', step === 2.5);
+  document.getElementById('stepOpt1_0').classList.toggle('active', step === 1);
+  document.getElementById('stepOpt0_5').classList.toggle('active', step === 0.5);
+}
+
+export function renderLoggerSetRows() {
+  const container = document.getElementById('loggerSetRows');
+  const showPlusOnLast = !!tempSetLogs._plusSet;
+  document.getElementById('removeSetBtn').disabled = tempSetLogs.length <= 1;
+  document.getElementById('removeSetBtn').style.opacity = tempSetLogs.length <= 1 ? '0.45' : '1';
+
+  container.innerHTML = tempSetLogs.map((log, idx) => {
+    const isLast = idx === tempSetLogs.length - 1;
+    return `
+      <div class="set-row-box ${log.done ? 'done' : ''}">
+        <div class="card-header-row">
+          <span class="mono" style="font-size:12px;font-weight:800;color:var(--mocha);">
+            Set ${log.set} ${isLast && showPlusOnLast ? '(Final Set +)' : ''}
+          </span>
+          <button type="button" onclick="toggleTempSetDone(${idx})" style="padding:5px 11px;border-radius:999px;font-size:11px;font-weight:800;${
+            log.done ? 'background:var(--sage);color:#FFFFFF;' : 'background:#FFFFFF;border:1px solid var(--honey);color:var(--mocha);'
+          }">
+            ${log.done ? '✓ Done' : 'Mark Done'}
+          </button>
+        </div>
+        <div class="set-inputs-grid">
+          <div class="stepper-card">
+            <span class="stepper-label">Load (kg)</span>
+            <div class="stepper-row">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${-loggerLoadStep})" class="step-btn">-</button>
+              <input type="text" inputmode="decimal" value="${log.load}" onchange="setTempSetDirect(${idx}, 'load', this.value)" class="step-num-input" aria-label="Set ${log.set} load">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${loggerLoadStep})" class="step-btn">+</button>
+            </div>
+          </div>
+          <div class="stepper-card">
+            <span class="stepper-label">Reps</span>
+            <div class="stepper-row">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', -1)" class="step-btn">-</button>
+              <input type="text" inputmode="numeric" value="${log.reps}" onchange="setTempSetDirect(${idx}, 'reps', this.value)" class="step-num-input" aria-label="Set ${log.set} reps">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', 1)" class="step-btn">+</button>
+            </div>
+          </div>
+          <div class="stepper-card">
+            <span class="stepper-label">RPE</span>
+            <div class="stepper-row">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', -0.5)" class="step-btn">-</button>
+              <input type="text" inputmode="decimal" value="${log.rpe}" onchange="setTempSetDirect(${idx}, 'rpe', this.value)" class="step-num-input" aria-label="Set ${log.set} RPE">
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', 0.5)" class="step-btn">+</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+export function setTempSetDirect(idx, field, rawVal) {
+  if (!tempSetLogs[idx]) return;
+  let val = parseFloat(String(rawVal).replace(',', '.'));
+  if (Number.isNaN(val)) val = tempSetLogs[idx][field];
+  if (field === 'load') val = Math.max(0, Math.round(val * 10) / 10);
+  if (field === 'reps') val = Math.max(1, Math.min(100, Math.round(val)));
+  if (field === 'rpe') val = Math.min(10, Math.max(5, Math.round(val * 2) / 2));
+  tempSetLogs[idx][field] = val;
+  tempSetLogs[idx].updatedAtMs = Date.now();
+  renderLoggerSetRows();
+}
+
+export function adjustTempSetValue(idx, field, delta) {
+  if (!tempSetLogs[idx]) return;
+  setTempSetDirect(idx, field, Number(tempSetLogs[idx][field]) + delta);
+}
+
+export function toggleTempSetDone(idx) {
+  if (!tempSetLogs[idx]) return;
+  tempSetLogs[idx].done = !tempSetLogs[idx].done;
+  tempSetLogs[idx].updatedAtMs = Date.now();
+  renderLoggerSetRows();
+  if (tempSetLogs[idx].done && navigator.vibrate) navigator.vibrate(25);
+}
+
+export function addExtraSetToLogger() {
+  const last = tempSetLogs[tempSetLogs.length - 1] || { load: 20, reps: 10, rpe: 8.0 };
+  tempSetLogs.push({ set: tempSetLogs.length + 1, load: last.load, reps: last.reps, rpe: last.rpe, done: false, updatedAtMs: Date.now() });
+  renderLoggerSetRows();
+}
+
+export function removeLastSetFromLogger() {
+  if (tempSetLogs.length <= 1) return;
+  tempSetLogs.pop();
+  renderLoggerSetRows();
+}
+
+export function saveExerciseLogs() {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const ex = session.exercises.find((item) => item.id === activeLoggerExerciseId);
+  if (!ex) return;
+
+  const now = Date.now();
+  const cleanLogs = tempSetLogs.map((l, idx) => ({
+    set: idx + 1,
+    load: Number(l.load) || 0,
+    reps: Math.max(1, parseInt(l.reps, 10) || 1),
+    rpe: Math.min(10, Math.max(5, Number(l.rpe) || 8.0)),
+    done: !!l.done,
+    updatedAtMs: l.updatedAtMs || now
+  }));
+
+  ex.logs = cleanLogs;
+  ex.sets = cleanLogs.length;
+  ex.traineeNote = document.getElementById('loggerTraineeNote').value.trim();
+  ex.updatedAtMs = now;
+
+  updateEstimated1RMFromExercise(ex);
+  queueSessionDelta(week, session);
+  closeSetLoggerModal();
+  triggerRenderAll();
+  showToast(`Saved logs for ${ex.name}`);
+}
+
+export function handleDeleteExerciseClick() {
+  const btn = document.getElementById('deleteExerciseBtn');
+  const now = Date.now();
+  if (now > deleteArmedUntil) {
+    deleteArmedUntil = now + 3500;
+    btn.textContent = 'Confirm delete?';
+    btn.classList.add('armed');
+    setTimeout(() => {
+      if (Date.now() >= deleteArmedUntil && btn) {
+        btn.textContent = 'Delete';
+        btn.classList.remove('armed');
+      }
+    }, 3600);
+    return;
+  }
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session || !activeLoggerExerciseId) return;
+  softDeleteE1RMEntry(`${week.id}__${activeLoggerExerciseId}`);
+  session.exercises = session.exercises.filter((item) => item.id !== activeLoggerExerciseId);
+  if (session.exercises.length === 0) session.isBlankSession = true;
+  queueSessionDelta(week, session);
+  closeSetLoggerModal();
+  triggerRenderAll();
+  showToast('Removed exercise from session');
+}
+
+export function startSwapFromLogger(openAddModalFn) {
+  const targetId = activeLoggerExerciseId;
+  if (!targetId) return;
+  closeSetLoggerModal();
+  if (typeof openAddModalFn === 'function') openAddModalFn(false, 'LIBRARY', targetId);
+}
+
+export function toggleSessionEditMode(forceState) {
+  isSessionEditMode = typeof forceState === 'boolean' ? forceState : !isSessionEditMode;
+  selectedDeleteIds.clear();
+  bulkDeleteArmedUntil = 0;
+  quickDeleteArmedId = null;
+  quickDeleteArmedUntil = 0;
+  renderActiveSession();
+}
+
+export function toggleExerciseDeleteSelect(exId) {
+  if (!exId) return;
+  if (selectedDeleteIds.has(exId)) selectedDeleteIds.delete(exId);
+  else selectedDeleteIds.add(exId);
+  bulkDeleteArmedUntil = 0;
+  renderActiveSession();
+}
+
+export function toggleSelectAllForDelete() {
+  const session = getCurrentSession();
+  if (!session) return;
+  if (selectedDeleteIds.size === session.exercises.length) selectedDeleteIds.clear();
+  else session.exercises.forEach((ex) => selectedDeleteIds.add(ex.id));
+  bulkDeleteArmedUntil = 0;
+  renderActiveSession();
+}
+
+export function moveExerciseInSession(exId, delta) {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const idx = session.exercises.findIndex((e) => e.id === exId);
+  const targetIdx = idx + delta;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= session.exercises.length) return;
+  const tmp = session.exercises[idx];
+  session.exercises[idx] = session.exercises[targetIdx];
+  session.exercises[targetIdx] = tmp;
+  queueSessionDelta(week, session);
+  triggerRenderAll();
+}
+
+export function quickDeleteExercise(exId) {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const now = Date.now();
+  if (quickDeleteArmedId !== exId || now > quickDeleteArmedUntil) {
+    quickDeleteArmedId = exId;
+    quickDeleteArmedUntil = now + 3500;
+    renderActiveSession();
+    return;
+  }
+  softDeleteE1RMEntry(`${week.id}__${exId}`);
+  session.exercises = session.exercises.filter((item) => item.id !== exId);
+  if (session.exercises.length === 0) session.isBlankSession = true;
+  quickDeleteArmedId = null;
+  quickDeleteArmedUntil = 0;
+  selectedDeleteIds.delete(exId);
+  queueSessionDelta(week, session);
+  triggerRenderAll();
+  showToast('Removed exercise from session');
+}
+
+export function handleBulkDeleteExercises() {
+  if (selectedDeleteIds.size === 0) {
+    showToast('Select exercises to delete first');
+    return;
+  }
+  const now = Date.now();
+  if (now > bulkDeleteArmedUntil) {
+    bulkDeleteArmedUntil = now + 3500;
+    renderActiveSession();
+    showToast(`Tap again to delete ${selectedDeleteIds.size} selected exercise${selectedDeleteIds.size > 1 ? 's' : ''}`);
+    return;
+  }
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const count = selectedDeleteIds.size;
+  selectedDeleteIds.forEach((exId) => softDeleteE1RMEntry(`${week.id}__${exId}`));
+  session.exercises = session.exercises.filter((item) => !selectedDeleteIds.has(item.id));
+  if (session.exercises.length === 0) session.isBlankSession = true;
+  selectedDeleteIds.clear();
+  bulkDeleteArmedUntil = 0;
+  isSessionEditMode = false;
+  queueSessionDelta(week, session);
+  triggerRenderAll();
+  showToast(`Removed ${count} exercise${count > 1 ? 's' : ''} from session`);
+}
