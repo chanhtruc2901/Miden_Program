@@ -189,6 +189,7 @@ export function persistNavState(updateUrl = true) {
   if (updateUrl && typeof window !== 'undefined' && window.history?.replaceState && window.location) {
     try {
       const url = new URL(window.location.href);
+      url.searchParams.delete('_r');
       url.searchParams.set('week', String(weekNum));
       url.searchParams.set('day', String(dayIdx + 1));
       window.history.replaceState(null, '', url.toString());

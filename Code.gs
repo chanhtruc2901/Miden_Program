@@ -1395,7 +1395,7 @@ function parseBlockAndWeek(rawBanner, fallbackWeekNum, sheetYearHint) {
   const weekMatch = upper.match(/(?:WEEK|TUẦN)\s*(\d+)/);
   const blockMatch = upper.match(/BLOCK\s*(\d+)/);
   const dateRangeMatch = rawBanner.match(/(\d{1,2}\/\d{1,2}\s*[-–]\s*\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/);
-  const crossRangeMatch = rawBanner.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  const crossRangeMatch = rawBanner.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
   const yearMatch = rawBanner.match(/\b(20\d{2})\b/);
 
   const weekNum = weekMatch ? parseInt(weekMatch[1], 10) : fallbackWeekNum;
@@ -1412,8 +1412,18 @@ function parseBlockAndWeek(rawBanner, fallbackWeekNum, sheetYearHint) {
   if (crossRangeMatch) {
     startMonth = parseInt(crossRangeMatch[2], 10);
     endMonth = parseInt(crossRangeMatch[5], 10);
-    yearHint = parseInt(crossRangeMatch[6], 10);
-    if (yearHint < 100) yearHint += 2000;
+    if (crossRangeMatch[6]) {
+      yearHint = parseInt(crossRangeMatch[6], 10);
+      if (yearHint < 100) yearHint += 2000;
+    } else if (startMonth > endMonth) {
+      let startYr = crossRangeMatch[3]
+        ? parseInt(crossRangeMatch[3], 10)
+        : (yearMatch ? parseInt(yearMatch[1], 10) : (sheetYearHint || 2026));
+      if (startYr < 100) startYr += 2000;
+      yearHint = startYr + 1;
+    } else if (yearMatch) {
+      yearHint = parseInt(yearMatch[1], 10);
+    }
   } else if (yearMatch) {
     yearHint = parseInt(yearMatch[1], 10);
   }

@@ -316,6 +316,17 @@ test('index.html enforces WAI-ARIA dialogs, active nav state, and MiTrack brand 
   modalBackdrops.forEach((tag) => {
     assert.ok(tag.includes('role="dialog"') && tag.includes('aria-modal="true"'), `Modal missing dialog ARIA: ${tag}`);
   });
+
+  ['logo.svg', 'favicon.svg', 'icon-512.png', 'icon-192.png', 'apple-touch-icon.png'].forEach((file) => {
+    assert.ok(fs.existsSync(path.join(ROOT, 'public', file)), `Missing logo asset public/${file}`);
+  });
+  assert.ok(html.includes('class="brand-logo-svg"'), 'Header must render inline vector .brand-logo-svg');
+  assert.ok(html.includes('href="./favicon.svg"'), 'Head must link ./favicon.svg');
+
+  const tokensCss = fs.readFileSync(path.join(ROOT, 'src/styles/tokens.css'), 'utf8');
+  ['--logo-primary', '--logo-secondary', '--logo-dot'].forEach((tok) => {
+    assert.ok(tokensCss.includes(tok), `Missing logo token ${tok}`);
+  });
 });
 
 test('editorialCard renders 390px MiTrack workout and meal plan cards with zero forbidden brand names', async () => {
@@ -613,4 +624,99 @@ test('Code.gs v9 scanMacro3Sheet handles 2027 cross-year dates and MACRO 1 2027 
   assert.equal(incline.load, 35);
   assert.ok(incline.note.includes('8–10 reps'));
 });
+
+test('yearless cross-year banners and Supabase week_label refresh resolve exact weekdays', async () => {
+  const {
+    inferYearForMonthDay,
+    resolveWeekdayFromShort,
+    sanitizeWeeksData
+  } = await import('../services/syncEngine.js');
+
+  // 1. Yearless cross-year banner in JS helper
+  const yearlessLabel = 'WEEK 1 / PHASE 4 (STRENGTH) — 28/12 - 03/01';
+  assert.equal(inferYearForMonthDay(12, 29, { weekLabel: yearlessLabel }), 2026);
+  assert.equal(inferYearForMonthDay(1, 2, { weekLabel: yearlessLabel }), 2027);
+  const tue = resolveWeekdayFromShort('29/12', 1, { weekLabel: yearlessLabel });
+  assert.equal(tue.dayName, 'Tue');
+  assert.equal(tue.isoDate, '2026-12-29');
+  const sat = resolveWeekdayFromShort('02/01', 2, { weekLabel: yearlessLabel });
+  assert.equal(sat.dayName, 'Sat');
+  assert.equal(sat.isoDate, '2027-01-02');
+
+  // 2. mergeClientProgramsSmart refreshes stale local week.label (no year) from Supabase row.week_label
+  const staleLocalState = {
+    selectedWeekId: 'MACRO3_B2_W6_5',
+    selectedDayIndex: 0,
+    weeks: [
+      {
+        id: 'MACRO3_B2_W6_5',
+        blockName: 'Block 2',
+        weekNumber: 6,
+        label: 'Block 2 • Week 6 (04/01 - 08/01)',
+        sessions: [
+          {
+            id: 'S_M3_5_0_0',
+            dayOrder: 7,
+            dayShort: 'Sun (04/01)',
+            updatedAtMs: 5000,
+            exercises: [{ id: 'EX1', name: 'RDL', sets: 3, reps: 8, load: 67.5, logs: [{ set: 1, load: 67.5, reps: 8, rpe: 8, done: false }] }]
+          }
+        ]
+      }
+    ]
+  };
+  const remoteRow = {
+    id: 'be-mi::MACRO3_B2_W6_5::S_M3_5_0_0',
+    client_id: 'be-mi',
+    week_id: 'MACRO3_B2_W6_5',
+    week_number: 6,
+    week_label: 'Block 2 • Week 6 (04/01 - 08/01/2027) — Hypertrophy',
+    block_name: 'Block 2',
+    day_order: 1,
+    day_short: 'Mon (04/01)',
+    date_label: 'Mon, 04/01 • Block 2 • Week 6',
+    title: 'LOWER A',
+    focus: '',
+    cardio: '',
+    cardio_done: false,
+    exercises_json: [{ id: 'EX1', name: 'RDL', sets: 3, reps: 8, load: 67.5, logs: [{ set: 1, load: 67.5, reps: 8, rpe: 8, done: false }] }],
+    deleted_at: null,
+    updated_at: new Date(1000).toISOString()
+  };
+  const merged = mergeClientProgramsSmart(staleLocalState, [remoteRow]);
+  assert.equal(merged.weeks[0].label, 'Block 2 • Week 6 (04/01 - 08/01/2027) — Hypertrophy');
+  const sanitized = sanitizeWeeksData(merged.weeks);
+  assert.equal(sanitized[0].sessions[0].dayShort, 'Mon (04/01)');
+  assert.equal(sanitized[0].sessions[0].dayOrder, 1);
+  assert.equal(sanitized[0].sessions[0].isoDate, '2027-01-04');
+
+  // 3. Code.gs scanMacro3Sheet handles yearless cross-year banner (28/12 - 03/01)
+  const code = fs.readFileSync(path.join(ROOT, 'Code.gs'), 'utf8');
+  const rows = [
+    [yearlessLabel, '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['29/12', '', '', '', '', '30/12', '', '', '', '', '02/01', '', '', '', ''],
+    ['LOWER A', 'SET/REP', 'LOAD', 'TARGET', '', 'UPPER A', 'SET/REP', 'LOAD', 'TARGET', '', 'FULLBODY', 'SET/REP', 'LOAD', 'TARGET', ''],
+    ['BACK SQUAT', '3X5', '60', 'QUADS', '', 'BENCH PRESS', '3X5', '40', 'CHEST', '', 'RDL', '3X8', '50', 'GLUTE', '']
+  ];
+  const fakeSheet = {
+    getName: () => 'Program 2026',
+    getDataRange: () => ({ getDisplayValues: () => rows, getValues: () => rows })
+  };
+  const fakeSs = {
+    getSpreadsheetTimeZone: () => 'Asia/Bangkok',
+    getSheetByName: (n) => (n === 'Program 2026' ? fakeSheet : null),
+    getSheets: () => [fakeSheet]
+  };
+  const sandbox = new Function('SpreadsheetApp', 'ContentService', `${code}\nreturn { scanMacro3Sheet };`)(
+    { getActiveSpreadsheet: () => fakeSs },
+    { MimeType: { JSON: 'application/json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) }
+  );
+  const res = sandbox.scanMacro3Sheet(fakeSs, 'Program 2026');
+  assert.equal(res.weeks.length, 1);
+  const sess = res.weeks[0].sessions;
+  assert.equal(sess.length, 3);
+  assert.deepEqual(sess.map((s) => s.dayShort), ['Thứ 3 (29/12)', 'Thứ 4 (30/12)', 'Thứ 7 (02/01)']);
+  assert.deepEqual(sess.map((s) => s.isoDate), ['2026-12-29', '2026-12-30', '2027-01-02']);
+});
+
 

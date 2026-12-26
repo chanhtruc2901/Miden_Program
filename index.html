@@ -25,6 +25,7 @@
     </script>
 
     <link id="appleTouchIcon" rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+    <link id="faviconSvg" rel="icon" type="image/svg+xml" href="./favicon.svg">
     <link id="faviconIcon" rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -39,7 +40,13 @@
             <div class="header-inner">
                 <div class="brand-wrap">
                     <div class="brand-logo" aria-hidden="true">
-                        <img src="./icon-192.png" alt="" width="38" height="38">
+                        <svg class="brand-logo-svg" viewBox="0 0 512 512" width="38" height="38" fill="none" aria-hidden="true">
+                            <g transform="translate(256 256) scale(1.16) translate(-256 -256)">
+                                <path class="logo-track-primary" d="M 112 386 L 112 176 A 50 50 0 0 1 210.37 163.32 L 246.33 300.54 A 10 10 0 0 0 265.67 300.54 L 301.63 163.32 A 50 50 0 0 1 400 176 L 400 330" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path class="logo-track-secondary" d="M 152 386 L 152 176 A 10 10 0 0 1 171.67 173.46 L 207.63 310.68 A 50 50 0 0 0 304.37 310.68 L 340.33 173.46 A 10 10 0 0 1 360 176 L 360 386" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+                                <circle class="logo-dot" cx="400" cy="381" r="16"/>
+                            </g>
+                        </svg>
                     </div>
                     <div class="min-w-0 brand-meta">
                         <div class="brand-title-row">
@@ -602,7 +609,7 @@
                     <span class="tag tag-tan">Import / Export</span>
                 </div>
                 <div>
-                    <label for="sheetWebAppUrl" class="form-label">Apps Script Web App URL (Code.gs v8)</label>
+                    <label for="sheetWebAppUrl" class="form-label">Apps Script Web App URL (Code.gs v9)</label>
                     <input id="sheetWebAppUrl" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/…/exec">
                 </div>
                 <div class="grid-2">
@@ -657,6 +664,14 @@
                         Import JSON
                         <input id="importBackupInput" type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden">
                     </label>
+                </div>
+            </div>
+
+            <!-- App Version & Cache Refresh -->
+            <div class="backup-footer-row">
+                <span class="backup-label">App Version: <strong id="appVersionBadge" class="mono">MiTrack v9.2</strong></span>
+                <div class="backup-actions">
+                    <button type="button" onclick="forceRefreshApp()" class="btn-outline backup-btn">Update App</button>
                 </div>
             </div>
         </div>

@@ -14,7 +14,7 @@ export default defineConfig({
       injectRegister: 'auto',
       filename: 'sw.js',
       manifestFilename: 'manifest.json',
-      includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon.svg'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json}'],
         cleanupOutdatedCaches: true,

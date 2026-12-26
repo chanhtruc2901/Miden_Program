@@ -33,7 +33,10 @@
   --bg-hero-divider: rgba(203, 179, 146, 0.28);
   --bg-backdrop: rgba(58, 40, 25, 0.56);
   --bg-toast: #3A2819;
-  --bg-logo: #F5EEE4;
+  --bg-logo: #3A2819;
+  --logo-primary: #F5EFE6;
+  --logo-secondary: #DFCAAE;
+  --logo-dot: #C8925C;
   --bg-selection: rgba(167, 126, 95, 0.25);
 
   /* Semantic Borders */
@@ -142,6 +145,9 @@
   --bg-backdrop: rgba(10, 8, 6, 0.72);
   --bg-toast: #DFCAAE;
   --bg-logo: #2E241C;
+  --logo-primary: #F5EFE6;
+  --logo-secondary: #CBB392;
+  --logo-dot: #D9A773;
   --bg-selection: rgba(223, 202, 174, 0.25);
 
   --border-subtle: #4A392B;

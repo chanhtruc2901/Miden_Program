@@ -55,6 +55,8 @@ import {
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { syncThemeToggleUI } from '../../ui/theme.js';
 
+export const APP_VERSION = 'v9.2';
+
 let scannedWeeksDraft = null;
 let scannedAnchorsDraft = null;
 let scannedHistoryDraft = [];
@@ -176,6 +178,8 @@ export function openSheetSyncModal() {
     const tabName = ctx.sheetConfig?.programTab || (ctx.activeClientId === DEFAULT_CLIENT_ID ? 'Macro 3 - 2026' : 'Enter program tab name');
     scannerEl.textContent = `Scan Program ("${tabName}")`;
   }
+  const verEl = document.getElementById('appVersionBadge');
+  if (verEl) verEl.textContent = `MiTrack ${APP_VERSION}`;
   updateSyncStatusUI();
   syncThemeToggleUI();
   openModal('sheetSyncModal');
@@ -617,6 +621,25 @@ export function importBackupJson(event) {
   };
   reader.readAsText(file);
   event.target.value = '';
+}
+
+export async function forceRefreshApp() {
+  showToast('Updating MiTrack to latest version...');
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {}
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {}
+  const url = new URL(window.location.href);
+  url.searchParams.set('_r', String(Date.now()));
+  window.location.replace(url.toString());
 }
 
 // Multi-Client Modal Management

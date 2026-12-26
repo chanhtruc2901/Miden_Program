@@ -128,6 +128,7 @@ import {
   applyScannedWeeks,
   exportBackupJson,
   importBackupJson,
+  forceRefreshApp,
   openClientModal,
   closeClientModal,
   openClientForm,
@@ -310,6 +311,7 @@ Object.assign(window, {
   applyScannedWeeks,
   exportBackupJson,
   importBackupJson,
+  forceRefreshApp,
   // Multi-client
   openClientModal,
   closeClientModal,
@@ -353,7 +355,41 @@ window.addEventListener('unhandledrejection', () => {
   showToast('Action could not finish — please retry.');
 });
 
+function initPwaAutoUpdate() {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let swReloading = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || swReloading) return;
+    try {
+      const last = Number(sessionStorage.getItem('mitrack_sw_reloaded_at') || '0');
+      if (Date.now() - last < 10000) return;
+      sessionStorage.setItem('mitrack_sw_reloaded_at', String(Date.now()));
+    } catch {}
+    swReloading = true;
+    window.location.reload();
+  });
+
+  let lastUpdateCheckAt = 0;
+  const checkSwUpdate = () => {
+    if (navigator.onLine === false) return;
+    const now = Date.now();
+    if (now - lastUpdateCheckAt < 60000) return;
+    lastUpdateCheckAt = now;
+    navigator.serviceWorker.getRegistration()
+      .then((reg) => reg?.update?.())
+      .catch(() => {});
+  };
+
+  setTimeout(checkSwUpdate, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkSwUpdate();
+  });
+}
+
 async function boot() {
+  initPwaAutoUpdate();
   initTheme();
   initModalManager();
 

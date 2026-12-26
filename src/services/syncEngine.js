@@ -74,16 +74,24 @@ export function inferYearForMonthDay(mo, d, { weekLabel = '', isoDate = '', expl
   if (isoMatch) return parseInt(isoMatch[1], 10);
 
   const labelStr = String(weekLabel || '');
-  const rangeMatch = labelStr.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  const rangeMatch = labelStr.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
   if (rangeMatch) {
     const startMonth = parseInt(rangeMatch[2], 10);
     const endMonth = parseInt(rangeMatch[5], 10);
-    const endYear = normalizeYearNum(rangeMatch[6]);
+    const startYear = rangeMatch[3] ? normalizeYearNum(rangeMatch[3]) : NaN;
+    const endYear = rangeMatch[6] ? normalizeYearNum(rangeMatch[6]) : NaN;
     if (Number.isFinite(endYear)) {
       if (startMonth > endMonth) {
         return mo >= startMonth ? endYear - 1 : endYear;
       }
       return endYear;
+    }
+    if (startMonth > endMonth) {
+      const ym = labelStr.match(/\b(20\d{2})\b/);
+      const startYr = Number.isFinite(startYear)
+        ? startYear
+        : (ym ? parseInt(ym[1], 10) : (new Date().getFullYear() || 2026));
+      return mo >= startMonth ? startYr : startYr + 1;
     }
   }
 
@@ -535,6 +543,7 @@ export function mergeClientProgramsSmart(localState, remoteRows) {
     const key = `${weekId}::${remoteSession.id}`;
     handledKeys.add(key);
 
+    const localHit = localSessionMap.get(key);
     if (!weekMap.has(weekId)) {
       weekMap.set(weekId, {
         id: weekId,
@@ -545,9 +554,22 @@ export function mergeClientProgramsSmart(localState, remoteRows) {
         targetBackSets: 16,
         sessions: []
       });
+    } else {
+      const weekObj = weekMap.get(weekId);
+      const remoteNewerOrEq = remoteSession.updatedAtMs >= (Number(localHit?.session?.updatedAtMs) || 0);
+      if (row.week_label) {
+        const remoteHasYear = /\b20\d{2}\b/.test(row.week_label);
+        const localHasYear = /\b20\d{2}\b/.test(weekObj.label || '');
+        if (remoteNewerOrEq || (remoteHasYear && !localHasYear)) {
+          weekObj.label = row.week_label;
+        }
+      }
+      if (remoteNewerOrEq) {
+        if (row.block_name) weekObj.blockName = row.block_name;
+        if (row.week_number) weekObj.weekNumber = Number(row.week_number);
+      }
     }
 
-    const localHit = localSessionMap.get(key);
     const merged = localHit ? mergeSessionSmart(localHit.session, remoteSession) : remoteSession;
     if (merged && !merged.deletedAtMs) {
       if (!allMergedSessionsByWeek.has(weekId)) allMergedSessionsByWeek.set(weekId, []);
@@ -781,6 +803,7 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       }));
       mergedState.e1rmHistory = mergeE1RMHistory(mergedState.e1rmHistory, remoteHistory, { includeDeleted: true });
       recomputeAllAnchorStats(mergedState);
+      mergedState.weeks = sanitizeWeeksData(mergedState.weeks);
       await store.saveState(clientId, mergedState);
     }
 
