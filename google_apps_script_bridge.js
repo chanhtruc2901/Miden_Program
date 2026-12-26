@@ -23,9 +23,13 @@
  * - action=EXPORT_REPORT (POST): Writes Workout Logs, Meal_Plan cells, and Nutrition_Logs rows to Google Sheets.
  * - Also accepts nutritionConfig / nutritionLogs / mealPlanCells in BATCH_SYNC (backward compatible).
  * - Automatically chunks App_State_DB across columns E.. when JSON exceeds 45,000 chars (never drops legacy A1).
+ * v9 — CROSS-YEAR DATES (isoDate) & FLEXIBLE SHEET FORMAT (MACRO 1 2027):
+ * - Emits isoDate (YYYY-MM-DD) per session & handles cross-year week banners (e.g. 28/12 - 01/01/2027).
+ * - Supports prefixed weekday headers (T2 21/12, Thứ 5 24/12, Mon 21/12), auto-detected Target/Load/RPE/Note columns,
+ *   range/suffix Set x Rep schemes (4 x 8–10, 3 x 10/bên, 2 x 45s/bên), and WARM-UP/COOLDOWN isMobility tagging.
  */
 
-const BRIDGE_VERSION = 8;
+const BRIDGE_VERSION = 9;
 const DEFAULT_CLIENT_ID = 'be-mi';
 const CLIENTS_DB_SHEET = 'App_Clients_DB';
 const NUTRITION_DB_SHEET = 'App_Nutrition_DB';
@@ -725,6 +729,10 @@ function scanMacro3Sheet(ss, tabName) {
     return { weeks: [], stats: { sheetFound: false, error: 'Không tìm thấy tab ' + (explicitTab || 'Macro 3 - 2026') } };
   }
 
+  const ssTimeZone = (ss && typeof ss.getSpreadsheetTimeZone === 'function') ? ss.getSpreadsheetTimeZone() : '';
+  const sheetYearMatch = String(sheet.getName() || '').match(/\b(20\d{2})\b/);
+  const sheetYearHint = sheetYearMatch ? parseInt(sheetYearMatch[1], 10) : new Date().getFullYear();
+
   const range = sheet.getDataRange();
   const data = range.getDisplayValues();
   const rawValues = range.getValues();
@@ -735,9 +743,8 @@ function scanMacro3Sheet(ss, tabName) {
   const schemeColHits = {};
   const headerSchemeCols = {};
   const excludedCols = {};
-  const schemeRegex = /^(\d+\s*[xX×*]\s*\d+\+?|\d+\s*TOTAL)$/i;
-  const schemeHeaderRegex = /^(set\s*[\/x×*]\s*reps?|sets?\s*[\/x×*]\s*reps?(\s*&\s*load)?)$/i;
-  const nonSchemeHeaderRegex = /^(coach\s*note|note|ghi\s*chú|target|nhóm\s*cơ|load|tạ)$/i;
+  const schemeHeaderRegex = /^(sets?\s*[\/x×*]\s*reps?(\s*&\s*load)?)$/i;
+  const nonSchemeHeaderRegex = /^(coach\s*note|note|ghi\s*chú|target|nhóm\s*cơ|load|tạ|rpe\s*\/\s*rir|rpe|rir|intensity)$/i;
 
   for (let r = 0; r < data.length; r++) {
     for (let c = 0; c < data[r].length; c++) {
@@ -747,7 +754,7 @@ function scanMacro3Sheet(ss, tabName) {
         headerSchemeCols[c] = true;
       } else if (nonSchemeHeaderRegex.test(val)) {
         excludedCols[c] = true;
-      } else if (schemeRegex.test(val)) {
+      } else if (parseSchemeCell(val)) {
         schemeColHits[c] = (schemeColHits[c] || 0) + 1;
       }
     }
@@ -802,37 +809,44 @@ function scanMacro3Sheet(ss, tabName) {
   }
   weekSegments.push(currentSeg);
 
-  const blacklistPattern = /^(tổng|total|volume|ghi chú|coach note|note|tuần|week|block|macro|target|nhóm cơ|bài tập|exercise|sets?|reps?|set\/rep|set\s*x\s*rep|load|tạ|rpe|rir|main workout|rest|nghỉ|lưu ý|mục tiêu|#ref!|#value!|#n\/a|err)/i;
+  const blacklistPattern = /^(tổng|total|volume|ghi chú|coach note|coach:|note|tuần|week|block|macro|target|nhóm cơ|bài tập|exercise[\s_]*name|exercise|sets?|reps?|set\/rep|set\s*x\s*rep|load|tạ|rpe|rir|main workout|rest|nghỉ|lưu ý|mục tiêu|inbody|nguyên tắc|lịch conditioning|#ref!|#value!|#n\/a|err)/i;
   const muscleLabelBlacklist = /^(glute(\s*&\s*hams)?|upper\s*glute|quads?|lat(\s*&\s*back)?|back\s*&\s*rhomboi[dr]|mid\s*back(\s*&\s*traps)?|chest(\s*&\s*shoulder)?|rear\s*delt(\s*&\s*upper\s*back)?|abs(\s*&\s*hip\s*flexor)?)$/i;
-  const datePattern = /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?)$/;
+  const sectionSubHeaderRegex = /^(warm[\s-]*up|main\s*workout|cool[\s-]*down|activation|mobility|recovery|finisher|accessory|superset(\s*[a-z0-9]+)?|circuit(\s*[a-z0-9]+)?|exercise[\s_]*name)$/i;
+  const titleSkipRegex = /^(coach\s*:|sets?\s*[\/x×*]\s*reps?|target|nhóm\s*cơ|load|tạ|rpe|rir|note|ghi\s*chú|exercise[\s_]*name)/i;
 
   // Kiểm tra quy ước ngày trên toàn sheet (Google Sheets US thường hiển thị M/D như 11/30, 12/7..12/11)
-  const globalMonthFirst = detectSheetMonthFirst(data, datePattern);
+  const globalMonthFirst = detectSheetMonthFirst(data);
 
   const weeks = [];
   let totalValidExercises = 0;
   let skippedNoiseRows = 0;
 
   weekSegments.forEach(function(seg, wIdx) {
-    const parsedMeta = parseBlockAndWeek(seg.rawBanner, wIdx + 1);
-    const segMonthFirst = detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalMonthFirst);
+    const parsedMeta = parseBlockAndWeek(seg.rawBanner, wIdx + 1, sheetYearHint);
+    const segMonthFirst = detectSegmentMonthFirst(data, seg, dayAnchorCols, globalMonthFirst);
     const sessions = [];
 
     dayAnchorCols.forEach(function(schemeCol, dIdx) {
       const nameCol = schemeCol - 1;
-      const loadCol = schemeCol + 1;
-      const targetCol = schemeCol + 2;
-      const noteCol = schemeCol + 3;
+      const nextNameCol = dIdx + 1 < dayAnchorCols.length ? (dayAnchorCols[dIdx + 1] - 1) : 9999;
+      const colOffsets = detectDayColumnOffsets(data, seg, schemeCol, nextNameCol, schemeHeaderRegex);
+      const loadCol = colOffsets.loadCol;
+      const targetCol = colOffsets.targetCol;
+      const rpeCol = colOffsets.rpeCol;
+      const noteCol = colOffsets.noteCol;
 
       let detectedSessionTitle = '';
       let detectedDateStr = '';
       let detectedDateVal = null;
+      let detectedExplicitWeekday = null;
       let detectedCardio = '';
       let detectedFocusHint = '';
       let currentBlockTitle = '';
       let currentBlockDate = '';
       let currentBlockDateVal = null;
+      let currentBlockExplicitWeekday = null;
       let currentBlockCardio = '';
+      let currentSection = 'MAIN';
       let currentBlockExercises = [];
 
       function flushVerticalSubSession(subIdx) {
@@ -842,7 +856,9 @@ function scanMacro3Sheet(ss, tabName) {
           dIdx,
           currentBlockDateVal || detectedDateVal,
           segMonthFirst,
-          parsedMeta.yearHint
+          parsedMeta,
+          currentBlockExplicitWeekday !== null ? currentBlockExplicitWeekday : detectedExplicitWeekday,
+          ssTimeZone
         );
         const dayChipLabel = resolvedDay.formattedDate
           ? (resolvedDay.dayName + ' (' + resolvedDay.formattedDate + ')')
@@ -857,6 +873,7 @@ function scanMacro3Sheet(ss, tabName) {
           id: 'S_M3_' + wIdx + '_' + dIdx + '_' + subIdx,
           dayOrder: resolvedDay.dayOrder,
           dayShort: dayChipLabel,
+          isoDate: resolvedDay.isoDate || '',
           dateLabel: fullDateHeader,
           title: sessionTitle,
           focus: focusLine,
@@ -869,17 +886,22 @@ function scanMacro3Sheet(ss, tabName) {
         currentBlockTitle = '';
         currentBlockDate = '';
         currentBlockDateVal = null;
+        currentBlockExplicitWeekday = null;
         currentBlockCardio = '';
+        currentSection = 'MAIN';
       }
 
       if (seg.startRow === 0 && data[0] && nameCol < data[0].length) {
         const topCell = (data[0][nameCol] || '').trim();
         const topRaw = rawValues[0] ? rawValues[0][nameCol] : null;
-        if (datePattern.test(topCell) || isValidDateObj(topRaw)) {
-          detectedDateStr = topCell;
-          detectedDateVal = isValidDateObj(topRaw) ? topRaw : null;
-          currentBlockDate = topCell;
-          currentBlockDateVal = detectedDateVal;
+        const topParsed = parseDayDateCell(topCell, topRaw);
+        if (topParsed) {
+          detectedDateStr = topParsed.dateStr;
+          detectedDateVal = topParsed.dateObj;
+          detectedExplicitWeekday = topParsed.explicitWeekdayIdx;
+          currentBlockDate = topParsed.dateStr;
+          currentBlockDateVal = topParsed.dateObj;
+          currentBlockExplicitWeekday = topParsed.explicitWeekdayIdx;
         }
       }
 
@@ -891,20 +913,37 @@ function scanMacro3Sheet(ss, tabName) {
         const rawName = nameCol < row.length ? (row[nameCol] || '').trim() : '';
         const rawNameVal = nameCol < rawRow.length ? rawRow[nameCol] : null;
         const rawScheme = schemeCol < row.length ? (row[schemeCol] || '').trim() : '';
-        const rawLoad = loadCol < row.length ? (row[loadCol] || '').trim() : '';
-        const rawTarget = targetCol < row.length ? (row[targetCol] || '').trim() : '';
-        const rawNote = noteCol < row.length ? (row[noteCol] || '').trim() : '';
+        const rawLoad = loadCol >= 0 && loadCol < row.length ? (row[loadCol] || '').trim() : '';
+        const rawTarget = targetCol >= 0 && targetCol < row.length ? (row[targetCol] || '').trim() : '';
+        const rawRpe = rpeCol >= 0 && rpeCol < row.length ? (row[rpeCol] || '').trim() : '';
+        const rawNote = noteCol >= 0 && noteCol < row.length ? (row[noteCol] || '').trim() : '';
 
         if (!rawName && !rawScheme) continue;
 
-        if ((datePattern.test(rawName) || isValidDateObj(rawNameVal)) && !schemeRegex.test(rawScheme)) {
+        const schemeInfo = parseSchemeCell(rawScheme);
+        const dayDateParsed = !schemeInfo ? parseDayDateCell(rawName, rawNameVal) : null;
+        if (dayDateParsed) {
           if (currentBlockExercises.length > 0) {
             flushVerticalSubSession(subSessionCounter++);
           }
-          detectedDateStr = rawName;
-          detectedDateVal = isValidDateObj(rawNameVal) ? rawNameVal : null;
-          currentBlockDate = rawName;
-          currentBlockDateVal = detectedDateVal;
+          detectedDateStr = dayDateParsed.dateStr;
+          detectedDateVal = dayDateParsed.dateObj;
+          detectedExplicitWeekday = dayDateParsed.explicitWeekdayIdx;
+          currentBlockDate = dayDateParsed.dateStr;
+          currentBlockDateVal = dayDateParsed.dateObj;
+          currentBlockExplicitWeekday = dayDateParsed.explicitWeekdayIdx;
+
+          // Check adjacent columns on the same row for session title (e.g. MACRO 1 2027: "T2 21/12 | | LOWER STRENGTH & POSTERIOR")
+          const titleScanEnd = Math.min(row.length - 1, nextNameCol - 1, schemeCol + 4);
+          for (let tc = schemeCol; tc <= titleScanEnd; tc++) {
+            const tv = (row[tc] || '').trim();
+            if (!tv || tv.length > 55) continue;
+            if (titleSkipRegex.test(tv) || parseDayDateCell(tv, null) || parseSchemeCell(tv)) continue;
+            if (/^\d+(\.\d+)?$/.test(tv)) continue;
+            detectedSessionTitle = tv.toUpperCase();
+            currentBlockTitle = tv.toUpperCase();
+            break;
+          }
           continue;
         }
 
@@ -915,9 +954,28 @@ function scanMacro3Sheet(ss, tabName) {
           continue;
         }
 
-        if (!schemeRegex.test(rawScheme)) {
+        if (!schemeInfo) {
+          if (rawName && sectionSubHeaderRegex.test(rawName)) {
+            if (/^(warm[\s-]*up|cool[\s-]*down|activation|mobility|recovery)/i.test(rawName)) {
+              currentSection = 'MOBILITY';
+            } else if (/^(main\s*workout|finisher|accessory|superset|circuit)/i.test(rawName)) {
+              currentSection = 'MAIN';
+            }
+            continue;
+          }
+
+          // Row like "GLUTE - DEADLIFT | SET/REP | LOAD | TARGET | COACH NOTE"
+          if (rawName && schemeHeaderRegex.test(rawScheme) && !blacklistPattern.test(rawName) && !muscleLabelBlacklist.test(rawName) && rawName.length <= 55) {
+            if (currentBlockExercises.length > 0 && !currentBlockDate) {
+              flushVerticalSubSession(subSessionCounter++);
+            }
+            if (!detectedSessionTitle) detectedSessionTitle = rawName.toUpperCase();
+            currentBlockTitle = rawName.toUpperCase();
+            continue;
+          }
+
           const isHeaderNoise = blacklistPattern.test(rawName) || muscleLabelBlacklist.test(rawName);
-          if (rawName && !isHeaderNoise && rawName.length <= 45 && !/^\d+(\.\d+)?$/.test(rawName)) {
+          if (rawName && !isHeaderNoise && rawName.length <= 55 && !/^\d+(\.\d+)?$/.test(rawName) && !/[|•]/.test(rawName)) {
             if (currentBlockExercises.length > 0 && !currentBlockDate) {
               flushVerticalSubSession(subSessionCounter++);
             }
@@ -934,43 +992,38 @@ function scanMacro3Sheet(ss, tabName) {
           continue;
         }
 
-        let sets = 3, reps = 10, plusSet = false;
-        const totalMatch = rawScheme.match(/^(\d+)\s*TOTAL$/i);
-        if (totalMatch) {
-          sets = 3;
-          reps = Math.round(parseInt(totalMatch[1], 10) / 3);
-          plusSet = true;
-        } else {
-          const srMatch = rawScheme.match(/^(\d+)\s*[xX×*]\s*(\d+)(\+?)$/);
-          sets = parseInt(srMatch[1], 10);
-          reps = parseInt(srMatch[2], 10);
-          plusSet = srMatch[3] === '+';
-        }
+        const sets = schemeInfo.sets;
+        const reps = schemeInfo.reps;
+        const plusSet = schemeInfo.plusSet;
 
-        if (sets < 1 || sets > 15 || reps < 1 || reps > 100) {
+        if (sets < 1 || sets > 15 || reps < 1 || reps > 120) {
           skippedNoiseRows++;
           continue;
         }
 
         const parsedLoad = parseSmartLoad(rawLoad);
         const cleanName = rawName.replace(/\/$/, '').trim().toUpperCase();
-        const safeTarget = (rawTarget && rawTarget.length <= 28 && !datePattern.test(rawTarget) && !schemeRegex.test(rawTarget))
+        const safeTarget = (rawTarget && rawTarget.length <= 32 && !parseDayDateCell(rawTarget, null) && !parseSchemeCell(rawTarget))
           ? rawTarget
           : '';
-        const targetMuscle = detectMuscleGroup(cleanName, safeTarget);
-        const restSec = inferRestSeconds(cleanName, sets, reps);
+        const isMobility = (currentSection === 'MOBILITY') || /^(mobility|activation|recovery|warm[\s-]*up|cool[\s-]*down|stretch)/i.test(safeTarget);
+        const targetMuscle = isMobility ? 'MOBILITY' : detectMuscleGroup(cleanName, safeTarget);
+        const restSec = isMobility ? 30 : inferRestSeconds(cleanName, sets, reps);
 
-        let defaultSetRpe = 8.0;
-        const safeNote = (rawNote && rawNote.length <= 120 && !datePattern.test(rawNote) && !schemeRegex.test(rawNote))
+        let defaultSetRpe = isMobility ? 6.0 : 8.0;
+        const safeNote = (rawNote && rawNote.length <= 160 && !parseDayDateCell(rawNote, null) && !parseSchemeCell(rawNote))
           ? rawNote
           : '';
-        const rpeNoteMatch = safeNote.match(/RPE\s*(\d+(?:\.\d+)?)/i);
-        const rirNoteMatch = safeNote.match(/(\d+(?:-\d+)?)\s*RIR/i);
+        const rpeSource = rawRpe ? (rawRpe + ' ' + safeNote) : safeNote;
+        const rpeNoteMatch = rpeSource.match(/RPE\s*(\d+(?:\.\d+)?)/i);
+        const rirNoteMatch = rpeSource.match(/RIR\s*(\d+(?:\.\d+)?(?:[-–]\d+(?:\.\d+)?)?)/i) || rpeSource.match(/(\d+(?:[-–]\d+)?)\s*RIR/i);
         if (rpeNoteMatch) {
           defaultSetRpe = Math.min(10, Math.max(5, parseFloat(rpeNoteMatch[1])));
           if (!detectedFocusHint) detectedFocusHint = 'Target RPE ' + rpeNoteMatch[1];
         } else if (rirNoteMatch) {
-          if (!detectedFocusHint) detectedFocusHint = 'Mục tiêu ' + rirNoteMatch[1] + ' RIR';
+          const rirNum = parseFloat(rirNoteMatch[1]);
+          if (!isNaN(rirNum)) defaultSetRpe = Math.min(10, Math.max(5, 10 - rirNum));
+          if (!detectedFocusHint) detectedFocusHint = 'Target ' + rirNoteMatch[1] + ' RIR';
         }
 
         const logs = [];
@@ -979,13 +1032,20 @@ function scanMacro3Sheet(ss, tabName) {
         }
 
         let cleanNote = blacklistPattern.test(safeNote) ? '' : safeNote;
-        if (/^[xX\-]+$/.test(cleanNote)) cleanNote = '';
-        const finalNote = totalMatch ? (rawScheme.toUpperCase() + (cleanNote ? ' • ' + cleanNote : '')) : cleanNote;
+        if (/^[xX\-–—]+$/.test(cleanNote)) cleanNote = '';
+        const noteParts = [];
+        if (schemeInfo.notePrefix) noteParts.push(schemeInfo.notePrefix);
+        if (parsedLoad.loadNote && cleanNote.toLowerCase().indexOf(parsedLoad.loadNote.toLowerCase()) === -1) {
+          noteParts.push(parsedLoad.loadNote);
+        }
+        if (cleanNote) noteParts.push(cleanNote);
+        const finalNote = noteParts.join(' • ');
 
         currentBlockExercises.push({
           id: 'EX_M3_' + wIdx + '_' + dIdx + '_' + subSessionCounter + '_' + currentBlockExercises.length,
           name: cleanName,
           target: targetMuscle,
+          isMobility: isMobility,
           sets: sets,
           reps: reps,
           plusSet: plusSet,
@@ -1035,18 +1095,140 @@ function scanMacro3Sheet(ss, tabName) {
   };
 }
 
+function parseSchemeCell(rawScheme) {
+  const s = String(rawScheme || '').trim();
+  if (!s) return null;
+  const totalMatch = s.match(/^(\d+)\s*TOTAL$/i);
+  if (totalMatch) {
+    const total = parseInt(totalMatch[1], 10);
+    return {
+      sets: 3,
+      reps: Math.max(1, Math.round(total / 3)),
+      plusSet: true,
+      notePrefix: s.toUpperCase()
+    };
+  }
+  const m = s.match(/^(\d+)\s*[xX×*]\s*(\d+)(?:\s*[-–]\s*(\d+))?(\+?)(?:\s*([a-zA-ZÀ-ỹ\/]{1,14}(?:\s+[a-zA-ZÀ-ỹ\/]{1,8})?))?$/i);
+  if (!m) return null;
+  const sets = parseInt(m[1], 10);
+  const reps = parseInt(m[2], 10);
+  const maxReps = m[3] ? parseInt(m[3], 10) : null;
+  const plusSet = m[4] === '+';
+  const suffix = (m[5] || '').trim();
+  let notePrefix = '';
+  if (maxReps && suffix) notePrefix = reps + '–' + maxReps + suffix;
+  else if (maxReps) notePrefix = reps + '–' + maxReps + ' reps';
+  else if (suffix) notePrefix = reps + suffix;
+  return {
+    sets: sets,
+    reps: reps,
+    plusSet: plusSet,
+    notePrefix: notePrefix
+  };
+}
+
+function detectDayColumnOffsets(data, seg, schemeCol, nextNameCol, schemeHeaderRegex) {
+  const fallback = {
+    loadCol: schemeCol + 1,
+    targetCol: schemeCol + 2,
+    rpeCol: -1,
+    noteCol: schemeCol + 3
+  };
+  const scanEnd = Math.min(seg.endRow, seg.startRow + 6);
+  let headerRow = null;
+  for (let r = seg.startRow; r <= scanEnd; r++) {
+    const row = data[r] || [];
+    if (schemeHeaderRegex.test((row[schemeCol] || '').trim())) {
+      headerRow = row;
+      break;
+    }
+  }
+  if (!headerRow) {
+    for (let r = 0; r < Math.min(data.length, 6); r++) {
+      const row = data[r] || [];
+      if (schemeHeaderRegex.test((row[schemeCol] || '').trim())) {
+        headerRow = row;
+        break;
+      }
+    }
+  }
+  if (!headerRow) return fallback;
+
+  let loadCol = -1;
+  let targetCol = -1;
+  let rpeCol = -1;
+  let noteCol = -1;
+  const colEnd = Math.min(headerRow.length - 1, nextNameCol - 1, schemeCol + 5);
+  for (let c = schemeCol + 1; c <= colEnd; c++) {
+    const h = (headerRow[c] || '').trim();
+    if (!h) continue;
+    if (targetCol < 0 && /^(target|nhóm\s*cơ|muscle)/i.test(h)) targetCol = c;
+    else if (loadCol < 0 && /^(load|tạ|weight)/i.test(h)) loadCol = c;
+    else if (rpeCol < 0 && /^(rpe\s*\/\s*rir|rpe|rir|intensity)/i.test(h)) rpeCol = c;
+    else if (noteCol < 0 && /^(coach\s*note|note|ghi\s*chú)/i.test(h)) noteCol = c;
+  }
+
+  if (loadCol < 0 && targetCol < 0 && rpeCol < 0 && noteCol < 0) return fallback;
+  return {
+    loadCol: loadCol >= 0 ? loadCol : fallback.loadCol,
+    targetCol: targetCol >= 0 ? targetCol : fallback.targetCol,
+    rpeCol: rpeCol,
+    noteCol: noteCol >= 0 ? noteCol : fallback.noteCol
+  };
+}
+
+function parseWeekdayTokenToIdx(token) {
+  const t = String(token || '').trim().toLowerCase();
+  const numM = t.match(/^(?:thứ\s*|t)([2-7])$/);
+  if (numM) return parseInt(numM[1], 10) - 2;
+  if (/^(chủ\s*nhật|cn|sun(?:day)?)$/.test(t)) return 6;
+  if (/^mon(?:day)?$/.test(t)) return 0;
+  if (/^tue(?:sday)?$/.test(t)) return 1;
+  if (/^wed(?:nesday)?$/.test(t)) return 2;
+  if (/^thu(?:rsday)?$/.test(t)) return 3;
+  if (/^fri(?:day)?$/.test(t)) return 4;
+  if (/^sat(?:urday)?$/.test(t)) return 5;
+  return null;
+}
+
+function parseDayDateCell(cellText, rawVal) {
+  if (isValidDateObj(rawVal)) {
+    return { explicitWeekdayIdx: null, dateStr: String(cellText || '').trim(), dateObj: rawVal };
+  }
+  const s = String(cellText || '').trim();
+  if (!s) return null;
+
+  const pureDateRegex = /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?)$/;
+  if (pureDateRegex.test(s)) {
+    return { explicitWeekdayIdx: null, dateStr: s, dateObj: null };
+  }
+
+  const prefixedMatch = s.match(/^(thứ\s*[2-7]|t[2-7]|chủ\s*nhật|cn|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?:\s*[-–:,]?\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?))?$/i);
+  if (prefixedMatch) {
+    const idx = parseWeekdayTokenToIdx(prefixedMatch[1]);
+    if (idx !== null) {
+      return {
+        explicitWeekdayIdx: idx,
+        dateStr: prefixedMatch[2] ? prefixedMatch[2].trim() : '',
+        dateObj: null
+      };
+    }
+  }
+  return null;
+}
+
 function isValidDateObj(val) {
   return Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime());
 }
 
-function detectSheetMonthFirst(data, datePattern) {
+function detectSheetMonthFirst(data) {
   let monthFirstEvidence = 0;
   let dayFirstEvidence = 0;
   for (let r = 0; r < data.length; r++) {
     for (let c = 0; c < data[r].length; c++) {
-      const cell = (data[r][c] || '').trim();
-      if (!datePattern.test(cell)) continue;
-      const m = cell.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
+      const parsed = parseDayDateCell(data[r][c], null);
+      if (!parsed || !parsed.dateStr) continue;
+      const m = parsed.dateStr.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
       if (m) {
         const p1 = parseInt(m[1], 10);
         const p2 = parseInt(m[2], 10);
@@ -1058,17 +1240,18 @@ function detectSheetMonthFirst(data, datePattern) {
   return monthFirstEvidence > dayFirstEvidence;
 }
 
-function detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalFallback) {
+function detectSegmentMonthFirst(data, seg, dayAnchorCols, globalFallback) {
   const rowPairs = [];
+  let hasPrefixedWeekday = false;
   for (let r = seg.startRow; r <= seg.endRow; r++) {
     const row = data[r] || [];
     const pairs = [];
     dayAnchorCols.forEach(function(sc) {
-      const cell = (row[sc - 1] || '').trim();
-      if (datePattern.test(cell)) {
-        const m = cell.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
-        if (m) pairs.push([parseInt(m[1], 10), parseInt(m[2], 10)]);
-      }
+      const parsed = parseDayDateCell(row[sc - 1], null);
+      if (!parsed || !parsed.dateStr) return;
+      if (parsed.explicitWeekdayIdx !== null) hasPrefixedWeekday = true;
+      const m = parsed.dateStr.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
+      if (m) pairs.push([parseInt(m[1], 10), parseInt(m[2], 10)]);
     });
     if (pairs.length >= 2) rowPairs.push(pairs);
   }
@@ -1079,6 +1262,7 @@ function detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalFa
       if (pairs[j][1] > 12 && pairs[j][0] <= 12) return true;
       if (pairs[j][0] > 12 && pairs[j][1] <= 12) return false;
     }
+    if (hasPrefixedWeekday) return false;
     // Nếu p1 giữ nguyên (VD: 12) và p2 tăng dần đều (7, 8, 9, 10, 11) -> chuẩn M/D của Google Sheets
     const sameP1 = pairs.every(function(p) { return p[0] === pairs[0][0]; });
     const incP2 = pairs.every(function(p, idx) { return idx === 0 || p[1] > pairs[idx - 1][1]; });
@@ -1089,19 +1273,35 @@ function detectSegmentMonthFirst(data, seg, dayAnchorCols, datePattern, globalFa
     if (sameP2 && incP1 && pairs[0][1] <= 12) return false;
   }
 
-  return !!globalFallback;
+  return hasPrefixedWeekday ? false : !!globalFallback;
 }
 
-function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFirst, yearHint) {
+function pad2(num) {
+  return String(num).padStart(2, '0');
+}
+
+function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFirst, parsedMeta, explicitWeekdayIdx, ssTimeZone) {
   const dayNamesVN = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'];
-  let y = yearHint || 2026;
+  const meta = (parsedMeta && typeof parsedMeta === 'object')
+    ? parsedMeta
+    : { yearHint: Number(parsedMeta) || 2026, startMonth: 0, endMonth: 0 };
+  let y = meta.yearHint || 2026;
   let m = 0;
   let d = 0;
+  let hasExplicitYear = false;
 
   if (isValidDateObj(rawDateObj)) {
-    y = rawDateObj.getFullYear();
-    m = rawDateObj.getMonth() + 1;
-    d = rawDateObj.getDate();
+    if (typeof Utilities !== 'undefined' && Utilities.formatDate && ssTimeZone) {
+      const isoParts = Utilities.formatDate(rawDateObj, ssTimeZone, 'yyyy-MM-dd').split('-');
+      y = parseInt(isoParts[0], 10);
+      m = parseInt(isoParts[1], 10);
+      d = parseInt(isoParts[2], 10);
+    } else {
+      y = rawDateObj.getFullYear();
+      m = rawDateObj.getMonth() + 1;
+      d = rawDateObj.getDate();
+    }
+    hasExplicitYear = true;
   } else if (rawDate) {
     const isoMatch = rawDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
     const slashMatch = rawDate.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2,4}))?$/);
@@ -1110,12 +1310,14 @@ function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFir
       y = parseInt(isoMatch[1], 10);
       m = parseInt(isoMatch[2], 10);
       d = parseInt(isoMatch[3], 10);
+      hasExplicitYear = true;
     } else if (slashMatch) {
       const p1 = parseInt(slashMatch[1], 10);
       const p2 = parseInt(slashMatch[2], 10);
       if (slashMatch[3]) {
         y = parseInt(slashMatch[3], 10);
         if (y < 100) y += 2000;
+        hasExplicitYear = true;
       }
       if (p2 > 12 && p1 <= 12) {
         m = p1;
@@ -1133,8 +1335,24 @@ function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFir
     }
   }
 
+  if (!hasExplicitYear && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+    if (meta.startMonth && meta.endMonth && meta.startMonth > meta.endMonth) {
+      y = m >= meta.startMonth ? meta.yearHint - 1 : meta.yearHint;
+    } else if (explicitWeekdayIdx !== null && explicitWeekdayIdx !== undefined && explicitWeekdayIdx >= 0 && explicitWeekdayIdx <= 6) {
+      const candidates = [meta.yearHint, meta.yearHint - 1, meta.yearHint + 1];
+      for (let i = 0; i < candidates.length; i++) {
+        const candDt = new Date(candidates[i], m - 1, d);
+        const candIdx = candDt.getDay() === 0 ? 6 : (candDt.getDay() - 1);
+        if (candIdx === explicitWeekdayIdx) {
+          y = candidates[i];
+          break;
+        }
+      }
+    }
+  }
+
   const formattedDate = (m >= 1 && m <= 12 && d >= 1 && d <= 31)
-    ? (String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0'))
+    ? (pad2(d) + '/' + pad2(m))
     : formatSheetDate(rawDate, useMonthFirst);
 
   if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
@@ -1145,34 +1363,39 @@ function resolveDayOfWeekInfo(rawDate, fallbackColIndex, rawDateObj, useMonthFir
       return {
         dayName: dayNamesVN[orderIdx],
         dayOrder: orderIdx + 1,
-        formattedDate: formattedDate
+        formattedDate: formattedDate,
+        isoDate: y + '-' + pad2(m) + '-' + pad2(d)
       };
     }
   }
 
-  const safeIdx = Math.min(dayNamesVN.length - 1, Math.max(0, fallbackColIndex));
+  const safeIdx = (explicitWeekdayIdx !== null && explicitWeekdayIdx !== undefined && explicitWeekdayIdx >= 0 && explicitWeekdayIdx <= 6)
+    ? explicitWeekdayIdx
+    : Math.min(dayNamesVN.length - 1, Math.max(0, fallbackColIndex));
   return {
     dayName: dayNamesVN[safeIdx],
     dayOrder: safeIdx + 1,
-    formattedDate: formattedDate
+    formattedDate: formattedDate,
+    isoDate: ''
   };
 }
 
 function findWeekBannerInRow(rowCells, regex) {
   for (let c = 0; c < rowCells.length; c++) {
     const val = (rowCells[c] || '').trim();
-    if (val && regex.test(val) && val.length <= 65) {
+    if (val && regex.test(val) && val.length <= 75) {
       return val;
     }
   }
   return null;
 }
 
-function parseBlockAndWeek(rawBanner, fallbackWeekNum) {
+function parseBlockAndWeek(rawBanner, fallbackWeekNum, sheetYearHint) {
   const upper = (rawBanner || '').toUpperCase();
   const weekMatch = upper.match(/(?:WEEK|TUẦN)\s*(\d+)/);
   const blockMatch = upper.match(/BLOCK\s*(\d+)/);
   const dateRangeMatch = rawBanner.match(/(\d{1,2}\/\d{1,2}\s*[-–]\s*\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/);
+  const crossRangeMatch = rawBanner.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   const yearMatch = rawBanner.match(/\b(20\d{2})\b/);
 
   const weekNum = weekMatch ? parseInt(weekMatch[1], 10) : fallbackWeekNum;
@@ -1183,6 +1406,18 @@ function parseBlockAndWeek(rawBanner, fallbackWeekNum) {
   else if (upper.indexOf('HYPER') !== -1) phaseFocus = 'Hypertrophy';
   else if (upper.indexOf('PEAK') !== -1 || upper.indexOf('STRENGTH') !== -1) phaseFocus = 'Strength / Peak';
 
+  let startMonth = 0;
+  let endMonth = 0;
+  let yearHint = sheetYearHint || 2026;
+  if (crossRangeMatch) {
+    startMonth = parseInt(crossRangeMatch[2], 10);
+    endMonth = parseInt(crossRangeMatch[5], 10);
+    yearHint = parseInt(crossRangeMatch[6], 10);
+    if (yearHint < 100) yearHint += 2000;
+  } else if (yearMatch) {
+    yearHint = parseInt(yearMatch[1], 10);
+  }
+
   const blockLabel = 'Block ' + blockNum;
   const shortBlockWeek = blockLabel + ' • Tuần ' + weekNum;
   const dateSuffix = dateRangeMatch ? (' (' + dateRangeMatch[1] + ')') : '';
@@ -1190,7 +1425,9 @@ function parseBlockAndWeek(rawBanner, fallbackWeekNum) {
   return {
     blockNum: blockNum,
     weekNum: weekNum,
-    yearHint: yearMatch ? parseInt(yearMatch[1], 10) : 2026,
+    yearHint: yearHint,
+    startMonth: startMonth,
+    endMonth: endMonth,
     blockLabel: blockLabel,
     phaseFocus: phaseFocus,
     shortBlockWeek: shortBlockWeek,
@@ -1202,40 +1439,41 @@ function formatSheetDate(rawDate, useMonthFirst) {
   if (!rawDate) return '';
   const isoMatch = rawDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
   if (isoMatch) {
-    return isoMatch[3].padStart(2, '0') + '/' + isoMatch[2].padStart(2, '0');
+    return pad2(isoMatch[3]) + '/' + pad2(isoMatch[2]);
   }
   const slashMatch = rawDate.match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?$/);
   if (slashMatch) {
     const p1 = parseInt(slashMatch[1], 10);
     const p2 = parseInt(slashMatch[2], 10);
     if (p2 > 12 && p1 <= 12) {
-      return String(p2).padStart(2, '0') + '/' + String(p1).padStart(2, '0');
+      return pad2(p2) + '/' + pad2(p1);
     }
     if (p1 > 12 && p2 <= 12) {
-      return String(p1).padStart(2, '0') + '/' + String(p2).padStart(2, '0');
+      return pad2(p1) + '/' + pad2(p2);
     }
     if (useMonthFirst) {
-      return String(p2).padStart(2, '0') + '/' + String(p1).padStart(2, '0');
+      return pad2(p2) + '/' + pad2(p1);
     }
-    return String(p1).padStart(2, '0') + '/' + String(p2).padStart(2, '0');
+    return pad2(p1) + '/' + pad2(p2);
   }
   return rawDate;
 }
 
 function parseSmartLoad(rawLoad) {
-  if (!rawLoad || /^bw$/i.test(rawLoad) || rawLoad === '-') {
-    return { load: 0, unit: 'BW' };
+  const clean = String(rawLoad || '').trim();
+  if (!clean || /^bw$/i.test(clean) || /^[-–—]+$/.test(clean)) {
+    return { load: 0, unit: 'BW', loadNote: '' };
   }
-  const rangeMatch = rawLoad.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)$/);
+  const rangeMatch = clean.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i);
   if (rangeMatch) {
-    return { load: parseFloat(rangeMatch[1].replace(',', '.')), unit: 'kg' };
+    return { load: parseFloat(rangeMatch[1].replace(',', '.')), unit: 'kg', loadNote: '' };
   }
-  const numMatch = rawLoad.match(/(\d+(?:[.,]\d+)?)/);
+  const numMatch = clean.match(/(\d+(?:[.,]\d+)?)/);
   if (numMatch) {
     const val = parseFloat(numMatch[1].replace(',', '.'));
-    return { load: val, unit: 'kg' };
+    return { load: val, unit: 'kg', loadNote: '' };
   }
-  return { load: 0, unit: 'BW' };
+  return { load: 0, unit: 'BW', loadNote: clean };
 }
 
 function detectMuscleGroup(upperName, rawTarget) {

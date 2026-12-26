@@ -502,8 +502,15 @@ export async function applyScannedWeeks() {
   }
 
   const preserveLogs = document.getElementById('preserveLogsCheckbox').checked;
-  ctx.appState.weeks = preserveLogs ? mergeCompletedLogs(filteredWeeks, ctx.appState.weeks) : filteredWeeks;
+  const prevWeeks = structuredClone(ctx.appState.weeks || []);
+  const nextWeeks = preserveLogs ? mergeCompletedLogs(filteredWeeks, prevWeeks) : filteredWeeks;
+  ctx.appState.weeks = nextWeeks;
   resolveNavAfterWeeksReplace(ctx.appState, prevNav);
+
+  const activeKeys = new Set();
+  nextWeeks.forEach((w) => {
+    (w.sessions || []).forEach((s) => activeKeys.add(`${w.id}::${s.id}`));
+  });
 
   if (scannedAnchorsDraft) {
     Object.keys(scannedAnchorsDraft).forEach((lift) => {
@@ -520,6 +527,20 @@ export async function applyScannedWeeks() {
   persistNavState(true);
   saveStateLocal(true);
   if (ctx.syncEngine) {
+    const now = Date.now();
+    for (const oldW of prevWeeks) {
+      for (const oldS of (oldW.sessions || [])) {
+        if (oldS.deletedAtMs) continue;
+        const key = `${oldW.id}::${oldS.id}`;
+        if (!activeKeys.has(key)) {
+          await ctx.syncEngine.queueDelta('session', key, ctx.activeClientId, {
+            week: { id: oldW.id, weekNumber: oldW.weekNumber, label: oldW.label, blockName: oldW.blockName },
+            session: { ...oldS, deletedAtMs: now, updatedAtMs: now },
+            updatedAtMs: now
+          });
+        }
+      }
+    }
     await ctx.syncEngine.queueFullClientSnapshot(
       ctx.activeClientId, clientName(), ctx.appState,
       nutritionEngine.loadConfig(ctx.activeClientId),

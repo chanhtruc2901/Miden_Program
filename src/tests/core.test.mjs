@@ -204,10 +204,10 @@ test('index.html has NO login overlay and every inline handler is wired in src/m
   }
 });
 
-test('Code.gs v8 parses cleanly and handles EXPORT_REPORT + chunked App_State_DB', () => {
+test('Code.gs v9 parses cleanly and handles EXPORT_REPORT + chunked App_State_DB', () => {
   const code = fs.readFileSync(path.join(ROOT, 'Code.gs'), 'utf8');
   assert.equal(code, fs.readFileSync(path.join(ROOT, 'google_apps_script_bridge.js'), 'utf8'), 'Mirror file must match Code.gs');
-  assert.ok(code.includes('const BRIDGE_VERSION = 8;'));
+  assert.ok(code.includes('const BRIDGE_VERSION = 9;'));
 
   const sheets = new Map();
   const makeSheet = (name) => {
@@ -281,7 +281,7 @@ test('Code.gs v8 parses cleanly and handles EXPORT_REPORT + chunked App_State_DB
   });
   const parsed = JSON.parse(postRes.text);
   assert.equal(parsed.status, 'ok');
-  assert.equal(parsed.bridgeVersion, 8);
+  assert.equal(parsed.bridgeVersion, 9);
   assert.equal(sheets.get('Meal_Plan').getRange('A1').getValue(), 'MITRACK — MEAL PLAN');
   assert.equal(sheets.get('Nutrition_Logs').getRange(2, 1).getValue(), '2026-12-26');
 });
@@ -423,3 +423,194 @@ test('estimate-meal-portions Edge Function enforces x-mitrack-token, zero-storag
   assert.ok(fnCode.includes("req.method === 'OPTIONS'"), 'Must handle CORS preflight');
   assert.ok(!/storage\.from\(/i.test(fnCode), 'Must stay zero-storage (never upload images)');
 });
+
+test('resolveWeekdayFromShort & sanitizeWeeksData handle cross-year 2026->2027 and isoDate priority', async () => {
+  const { resolveWeekdayFromShort, sanitizeWeeksData, inferYearForMonthDay } = await import('../services/syncEngine.js');
+
+  assert.equal(inferYearForMonthDay(12, 28, { weekLabel: 'Block 2 • Week 5 (28/12 - 01/01/2027)' }), 2026);
+  assert.equal(inferYearForMonthDay(1, 1, { weekLabel: 'Block 2 • Week 5 (28/12 - 01/01/2027)' }), 2027);
+  assert.equal(inferYearForMonthDay(1, 4, { weekLabel: 'Block 2 • Week 6 (04/01 - 08/01/2027)' }), 2027);
+
+  const w5 = sanitizeWeeksData([
+    {
+      id: 'W5',
+      blockName: 'Block 2',
+      weekNumber: 5,
+      label: 'Block 2 • Week 5 (28/12 - 01/01/2027) — Hypertrophy',
+      sessions: [
+        { id: 'S1', dayOrder: 1, dayShort: 'Thứ 2 (28/12)', title: 'LOWER A', exercises: [{ id: 'E1', name: 'DEADLIFT', sets: 3, reps: 5 }] },
+        { id: 'S5', dayOrder: 5, dayShort: 'Thu (01/01)', title: 'LOWER C', exercises: [{ id: 'E2', name: 'HIP THRUST', sets: 3, reps: 10 }] }
+      ]
+    },
+    {
+      id: 'W6',
+      blockName: 'Block 2',
+      weekNumber: 6,
+      label: 'Block 2 • Week 6 (04/01 - 08/01/2027) — Hypertrophy',
+      sessions: [
+        // Simulate corrupted Sun (04/01) from old hardcoded-2026 bug
+        { id: 'S1', dayOrder: 7, dayShort: 'Sun (04/01)', title: 'LOWER A', exercises: [{ id: 'E1', name: 'DEADLIFT', sets: 3, reps: 5 }] },
+        { id: 'S2', dayOrder: 1, dayShort: 'Mon (05/01)', title: 'UPPER A', exercises: [{ id: 'E2', name: 'BENCH PRESS', sets: 3, reps: 8 }] }
+      ]
+    }
+  ]);
+
+  assert.equal(w5[0].sessions[0].dayShort, 'Mon (28/12)');
+  assert.equal(w5[0].sessions[0].dayOrder, 1);
+  assert.equal(w5[0].sessions[0].isoDate, '2026-12-28');
+  assert.equal(w5[0].sessions[1].dayShort, 'Fri (01/01)');
+  assert.equal(w5[0].sessions[1].dayOrder, 5);
+  assert.equal(w5[0].sessions[1].isoDate, '2027-01-01');
+
+  assert.equal(w5[1].sessions[0].dayShort, 'Mon (04/01)');
+  assert.equal(w5[1].sessions[0].dayOrder, 1);
+  assert.equal(w5[1].sessions[0].isoDate, '2027-01-04');
+  assert.equal(w5[1].sessions[1].dayShort, 'Tue (05/01)');
+  assert.equal(w5[1].sessions[1].dayOrder, 2);
+
+  // isoDate always wins over weekLabel
+  const explicit = resolveWeekdayFromShort('Sun (04/01)', 7, {
+    weekLabel: 'Block 1 • Week 1 (2026)',
+    isoDate: '2027-01-04'
+  });
+  assert.equal(explicit.dayName, 'Mon');
+  assert.equal(explicit.dayOrder, 1);
+  assert.equal(explicit.isoDate, '2027-01-04');
+});
+
+test('mergeCompletedLogs preserves completed sets and custom Saturday bonus sessions', async () => {
+  const { mergeCompletedLogs } = await import('../services/syncEngine.js');
+  const sourceWeeks = [
+    {
+      id: 'MACRO3_B1_W2_1',
+      weekNumber: 2,
+      sessions: [
+        {
+          id: 'S_M3_1_0_0',
+          dayOrder: 1,
+          dayShort: 'Mon (07/12)',
+          updatedAtMs: 1000,
+          exercises: [
+            { id: 'E1', name: 'DEADLIFT', sets: 2, reps: 5, load: 80, logs: [{ set: 1, load: 80, reps: 5, rpe: 8, done: true }, { set: 2, load: 80, reps: 5, rpe: 8, done: false }] }
+          ]
+        },
+        {
+          id: 'S_SAT_123',
+          dayOrder: 6,
+          dayShort: 'Sat (12/12)',
+          title: 'BACK & POSTURE (SAT)',
+          isCustomSaturday: true,
+          exercises: [{ id: 'ES1', name: 'SEATED CABLE ROW', sets: 3, reps: 12, load: 24, logs: [{ set: 1, load: 24, reps: 12, rpe: 7.5, done: true }] }]
+        }
+      ]
+    }
+  ];
+  const targetWeeks = [
+    {
+      id: 'MACRO3_B1_W2_1',
+      weekNumber: 2,
+      sessions: [
+        {
+          id: 'S_M3_1_0_0',
+          dayOrder: 1,
+          dayShort: 'Mon (07/12)',
+          updatedAtMs: 2000,
+          exercises: [
+            { id: 'E1', name: 'DEADLIFT', sets: 3, reps: 5, load: 82.5, logs: [{ set: 1, load: 82.5, reps: 5, rpe: 8, done: false }, { set: 2, load: 82.5, reps: 5, rpe: 8, done: false }, { set: 3, load: 82.5, reps: 5, rpe: 8, done: false }] }
+          ]
+        }
+      ]
+    }
+  ];
+  const merged = mergeCompletedLogs(targetWeeks, sourceWeeks);
+  assert.equal(merged[0].sessions.length, 2, 'Custom Saturday session must be preserved');
+  assert.equal(merged[0].sessions[0].exercises[0].logs[0].done, true, 'Completed set must be preserved');
+  assert.equal(merged[0].sessions[1].id, 'S_SAT_123');
+});
+
+test('Code.gs v9 scanMacro3Sheet handles 2027 cross-year dates and MACRO 1 2027 flexible format', () => {
+  const code = fs.readFileSync(path.join(ROOT, 'Code.gs'), 'utf8');
+  const makeFakeSheet = (name, rows) => ({
+    getName: () => name,
+    getDataRange: () => ({
+      getDisplayValues: () => rows,
+      getValues: () => rows
+    })
+  });
+  const runScan = (sheets, tabName) => {
+    const fakeSs = {
+      getSpreadsheetTimeZone: () => 'Asia/Bangkok',
+      getSheetByName: (n) => sheets.find((s) => s.getName() === n) || null,
+      getSheets: () => sheets
+    };
+    const sandbox = new Function('SpreadsheetApp', 'ContentService', `${code}\nreturn { scanMacro3Sheet };`)(
+      { getActiveSpreadsheet: () => fakeSs },
+      { MimeType: { JSON: 'application/json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) }
+    );
+    return sandbox.scanMacro3Sheet(fakeSs, tabName);
+  };
+
+  // Case 1: Cross-year Week 5 + 2027 Week 6
+  const m3Rows = [
+    ['WEEK 5/ BLOCK 2 (28/12 - 01/01/2027, 3 RIR)', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['LOWER A', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'UPPER A', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'LOWER B', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'UPPER B', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'LOWER C', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE'],
+    ['28/12/2026', '', '', '', '', '', '29/12/2026', '', '', '', '', '', '30/12/2026', '', '', '', '', '', '31/12/2026', '', '', '', '', '', '01/01/2027', '', '', '', ''],
+    ['DEADLIFT', '2X5', '80', 'GLUTE & HAMS', '', '', 'PULLUPS', '2X4', 'BW', 'LAT', '', '', 'HIP THRUST', '2X8', '135', 'GLUTE', '', '', 'BENCH PRESS', '2X6', '30', 'CHEST', '', '', 'SQUAT', '3X8', '60', 'QUADS', ''],
+    ['WEEK 6/ BLOCK 2 (04/01 - 08/01/2027, 2-3 RIR)', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['LOWER A', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'UPPER A', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'LOWER B', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'UPPER B', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE', '', 'LOWER C', 'SET/REP', 'LOAD', 'TARGET', 'COACH NOTE'],
+    ['04/01/2027', '', '', '', '', '', '05/01/2027', '', '', '', '', '', '06/01/2027', '', '', '', '', '', '07/01/2027', '', '', '', '', '', '08/01/2027', '', '', '', ''],
+    ['DEADLIFT', '2X5', '82.5', 'GLUTE & HAMS', '', '', 'PULLUPS', '2X4', 'BW', 'LAT', '', '', 'HIP THRUST', '2X8', '137.5', 'GLUTE', '', '', 'BENCH PRESS', '2X6', '32.5', 'CHEST', '', '', 'SQUAT', '3X8', '62.5', 'QUADS', '']
+  ];
+  const m3Res = runScan([makeFakeSheet('Macro 3 - 2026', m3Rows)], 'Macro 3 - 2026');
+  assert.equal(m3Res.weeks.length, 2);
+  assert.deepEqual(m3Res.weeks[0].sessions.map((s) => s.dayOrder), [1, 2, 3, 4, 5]);
+  assert.equal(m3Res.weeks[0].sessions[4].isoDate, '2027-01-01');
+  assert.equal(m3Res.weeks[1].sessions[0].dayOrder, 1);
+  assert.equal(m3Res.weeks[1].sessions[0].isoDate, '2027-01-04');
+  assert.equal(m3Res.weeks[1].sessions[0].dayShort, 'Thứ 2 (04/01)');
+
+  // Case 2: MACRO 1 2027 (T2/T3/T5/T6, Target before Load, RPE/RIR col, WARM-UP/COOLDOWN/SUPERSET, range/suffix reps)
+  const m1Rows = [
+    ['WEEK 1 / PHASE 2 (UPPER-LOWER RECOMP) — 21–27/12', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['T2 21/12', '', 'LOWER STRENGTH & POSTERIOR', '', '', 'Coach: Aiden', '', 'T3 22/12', '', 'UPPER STRENGTH', '', '', 'Coach: Aiden', '', 'T5 24/12', '', 'LOWER HYPERTROPHY', '', '', 'Coach: Aiden', '', 'T6 25/12', '', 'UPPER HYPERTROPHY & ARMS', '', '', 'Coach: Aiden'],
+    ['Exercise_Name', 'Sets x Reps', 'Target', 'Load', 'RPE/RIR', 'Note', '', 'Exercise_Name', 'Sets x Reps', 'Target', 'Load', 'RPE/RIR', 'Note', '', 'Exercise_Name', 'Sets x Reps', 'Target', 'Load', 'RPE/RIR', 'Note', '', 'Exercise_Name', 'Sets x Reps', 'Target', 'Load', 'RPE/RIR', 'Note'],
+    ['WARM-UP', '', '', '', '', '', '', 'WARM-UP', '', '', '', '', '', '', 'WARM-UP', '', '', '', '', '', '', 'WARM-UP', '', '', '', '', ''],
+    ['90/90 Hip Switches', '2 x 10/bên', 'Mobility', 'BW', 'RPE 4', 'Open hips', '', 'Band Pull-Apart', '2 x 12', 'Mobility', 'Light Band', 'RPE 4', '', '', 'WGS', '2 x 8/bên', 'Mobility', 'BW', 'RPE 4', '', '', 'Wall Slides', '2 x 12', 'Mobility', 'Light Band', 'RPE 4', ''],
+    ['MAIN WORKOUT', '', '', '', '', '', '', 'MAIN WORKOUT', '', '', '', '', '', '', 'MAIN WORKOUT', '', '', '', '', '', '', 'MAIN WORKOUT', '', '', '', '', ''],
+    ['Back Squat', '4 x 5+', 'Quads / Glutes', '120–125 kg', 'RPE 8', 'Brace', '', 'Barbell Bench Press', '4 x 5+', 'Chest', '—', 'RPE 8', '', '', 'Deadlift', '3 x 3+', 'Posterior', '170 kg', 'RPE 8', '', '', 'Incline DB Bench Press', '4 x 8–10', 'Upper Chest', '35–40 kg', 'RPE 8–9', 'Tempo'],
+    ['SUPERSET A', '', '', '', '', '', '', 'SUPERSET A', '', '', '', '', '', '', '', '', '', '', '', '', '', 'SUPERSET A', '', '', '', '', ''],
+    ['DB Split Squat', '3 x 10/bên', 'Quads', '—', 'RPE 8', '', '', 'SS: EZ Curl', '3 x 12', 'Arms', '—', 'RPE 8', '', '', 'Leg Ext', '3 x 12–15', 'Quads', '—', 'RPE 9', '', '', 'SS: Incline Curl', '3 x 12–15', 'Arms', '—', 'RPE 9', ''],
+    ['COOLDOWN', '', '', '', '', '', '', 'COOLDOWN', '', '', '', '', '', '', 'COOLDOWN', '', '', '', '', '', '', 'COOLDOWN', '', '', '', '', ''],
+    ['Hip Stretch', '2 x 45s/bên', 'Recovery', 'BW', 'RPE 3', 'Relax', '', 'Chest Stretch', '2 x 45s/bên', 'Recovery', 'BW', 'RPE 3', '', '', 'Pigeon Pose', '2 x 45s/bên', 'Recovery', 'BW', 'RPE 3', '', '', 'Tricep Stretch', '2 x 45s/bên', 'Recovery', 'BW', 'RPE 3', ''],
+    ['InBody 21/11/2026: 78.7 kg', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['NGUYÊN TẮC AUTO-REGULATION (PLUS SET): ...', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']
+  ];
+  const m1Res = runScan([makeFakeSheet('MACRO 1 2027', m1Rows)], 'MACRO 1 2027');
+  assert.equal(m1Res.weeks.length, 1);
+  const sess = m1Res.weeks[0].sessions;
+  assert.equal(sess.length, 4, 'Must keep exact 4 sessions without splitting on WARM-UP/SUPERSET/COOLDOWN');
+  assert.deepEqual(sess.map((s) => s.dayOrder), [1, 2, 4, 5]);
+  assert.deepEqual(sess.map((s) => s.dayShort), ['Thứ 2 (21/12)', 'Thứ 3 (22/12)', 'Thứ 5 (24/12)', 'Thứ 6 (25/12)']);
+  assert.equal(sess[0].title, 'LOWER STRENGTH & POSTERIOR');
+  assert.equal(sess[0].isoDate, '2026-12-21');
+  assert.equal(sess[2].isoDate, '2026-12-24');
+
+  const d1Ex = sess[0].exercises;
+  assert.equal(d1Ex[0].isMobility, true, 'WARM-UP must be flagged isMobility');
+  assert.equal(d1Ex[0].reps, 10);
+  assert.ok(d1Ex[0].note.includes('10/bên'));
+  assert.equal(d1Ex[1].isMobility, false, 'MAIN WORKOUT must not be mobility');
+  assert.equal(d1Ex[1].load, 120);
+  assert.equal(d1Ex[1].unit, 'kg');
+  assert.equal(d1Ex[3].isMobility, true, 'COOLDOWN must be flagged isMobility');
+  assert.equal(d1Ex[3].reps, 45);
+  assert.ok(d1Ex[3].note.includes('45s/bên'));
+
+  const d4Ex = sess[3].exercises;
+  const incline = d4Ex.find((e) => e.name.includes('INCLINE DB'));
+  assert.equal(incline.sets, 4);
+  assert.equal(incline.reps, 8, 'Range 4 x 8–10 must use lower bound 8');
+  assert.equal(incline.load, 35);
+  assert.ok(incline.note.includes('8–10 reps'));
+});
+

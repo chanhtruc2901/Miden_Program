@@ -23,7 +23,7 @@ import {
   showToast,
   triggerRenderAll
 } from '../../state/appContext.js';
-import { recomputeAllAnchorStats } from '../../services/syncEngine.js';
+import { recomputeAllAnchorStats, inferYearForMonthDay } from '../../services/syncEngine.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { attachTouchLongPressReorder } from '../../ui/dragReorder.js';
@@ -342,8 +342,12 @@ export function updateEstimated1RMFromExercise(ex) {
     if (dm) {
       const dd = dm[1].padStart(2, '0');
       const mm = dm[2].padStart(2, '0');
-      dateText = `${dd}/${mm}/2026`;
-      sortKey = parseInt(`2026${mm}${dd}`, 10);
+      const yr = inferYearForMonthDay(parseInt(mm, 10), parseInt(dd, 10), {
+        weekLabel: week?.label || '',
+        isoDate: session?.isoDate || ''
+      });
+      dateText = `${dd}/${mm}/${yr}`;
+      sortKey = parseInt(`${yr}${mm}${dd}`, 10);
     }
 
     const record = {
@@ -399,7 +403,7 @@ function computeSaturdayDateShort(week) {
   const dayNames = {};
   (week.sessions || []).forEach((s) => {
     const m = String(s.dayShort || '').match(/(\d{1,2})\/(\d{1,2})/);
-    if (m) dayNames[s.dayOrder] = { d: parseInt(m[1], 10), mo: parseInt(m[2], 10) };
+    if (m) dayNames[s.dayOrder] = { d: parseInt(m[1], 10), mo: parseInt(m[2], 10), isoDate: s.isoDate || '' };
   });
   let base = null; let offset = 0;
   if (dayNames[5]) { base = dayNames[5]; offset = 1; }
@@ -408,7 +412,8 @@ function computeSaturdayDateShort(week) {
   else if (dayNames[2]) { base = dayNames[2]; offset = 4; }
   else if (dayNames[1]) { base = dayNames[1]; offset = 5; }
   if (!base) return 'Sat';
-  const dt = new Date(2026, base.mo - 1, base.d + offset);
+  const yr = inferYearForMonthDay(base.mo, base.d, { weekLabel: week?.label || '', isoDate: base.isoDate || '' });
+  const dt = new Date(yr, base.mo - 1, base.d + offset);
   return `Sat (${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')})`;
 }
 

@@ -39,36 +39,106 @@ export function localizeLegacyText(str) {
     .replace(/Giữ 2 set/g, 'Keep 2 sets');
 }
 
-export function resolveWeekdayFromShort(dayShort, fallbackOrder = 1) {
-  const dayNamesEN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const m = String(dayShort || '').match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
-  if (!m) {
-    const raw = String(dayShort || '').trim().toLowerCase();
-    const dayAliasIdx = {
-      'thứ 2': 0, mon: 0, 'thứ 3': 1, tue: 1,
-      'thứ 4': 2, wed: 2, 'thứ 5': 3, thu: 3,
-      'thứ 6': 4, fri: 4, 'thứ 7': 5, sat: 5,
-      'chủ nhật': 6, sun: 6
-    };
-    const mapped = dayAliasIdx[raw];
-    const idx = mapped !== undefined ? mapped : Math.min(6, Math.max(0, (fallbackOrder || 1) - 1));
-    return { dayName: dayNamesEN[idx], dayOrder: idx + 1, dateText: '' };
-  }
-  const d = parseInt(m[1], 10);
-  const mo = parseInt(m[2], 10);
-  let y = m[3] ? parseInt(m[3], 10) : 2026;
-  if (y < 100) y += 2000;
+function normalizeYearNum(rawYear) {
+  const y = parseInt(rawYear, 10);
+  if (!Number.isFinite(y)) return NaN;
+  return y < 100 ? y + 2000 : y;
+}
+
+function parseExplicitWeekdayPrefix(dayShort) {
+  const raw = String(dayShort || '').trim().toLowerCase();
+  const m = raw.match(/^(thứ\s*([2-7])|t([2-7])(?:\b|\s|\()|chủ\s*nhật|cn(?:\b|\s|\()|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)/i);
+  if (!m) return null;
+  if (m[2]) return parseInt(m[2], 10) - 2;
+  if (m[3]) return parseInt(m[3], 10) - 2;
+  const tok = m[1].replace(/\s+/g, ' ').trim();
+  if (tok.startsWith('chủ') || tok.startsWith('cn') || tok.startsWith('sun')) return 6;
+  if (tok.startsWith('mon')) return 0;
+  if (tok.startsWith('tue')) return 1;
+  if (tok.startsWith('wed')) return 2;
+  if (tok.startsWith('thu')) return 3;
+  if (tok.startsWith('fri')) return 4;
+  if (tok.startsWith('sat')) return 5;
+  return null;
+}
+
+function weekdayIdxForDate(y, mo, d) {
   const dt = new Date(y, mo - 1, d);
-  if (Number.isNaN(dt.getTime())) {
-    const idx = Math.min(6, Math.max(0, (fallbackOrder || 1) - 1));
-    return { dayName: dayNamesEN[idx], dayOrder: idx + 1, dateText: `${String(d).padStart(2, '0')}/${String(mo).padStart(2, '0')}` };
-  }
+  if (Number.isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return -1;
   const jsDay = dt.getDay();
-  const orderIdx = jsDay === 0 ? 6 : jsDay - 1;
+  return jsDay === 0 ? 6 : jsDay - 1;
+}
+
+export function inferYearForMonthDay(mo, d, { weekLabel = '', isoDate = '', explicitWeekdayIdx = null } = {}) {
+  const isoMatch = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) return parseInt(isoMatch[1], 10);
+
+  const labelStr = String(weekLabel || '');
+  const rangeMatch = labelStr.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (rangeMatch) {
+    const startMonth = parseInt(rangeMatch[2], 10);
+    const endMonth = parseInt(rangeMatch[5], 10);
+    const endYear = normalizeYearNum(rangeMatch[6]);
+    if (Number.isFinite(endYear)) {
+      if (startMonth > endMonth) {
+        return mo >= startMonth ? endYear - 1 : endYear;
+      }
+      return endYear;
+    }
+  }
+
+  const ym = labelStr.match(/\b(20\d{2})\b/);
+  const baseYear = ym ? parseInt(ym[1], 10) : (new Date().getFullYear() || 2026);
+  if (explicitWeekdayIdx != null && explicitWeekdayIdx >= 0 && explicitWeekdayIdx <= 6) {
+    for (const cand of [baseYear, baseYear - 1, baseYear + 1]) {
+      if (weekdayIdxForDate(cand, mo, d) === explicitWeekdayIdx) return cand;
+    }
+  }
+  return baseYear;
+}
+
+export function resolveWeekdayFromShort(dayShort, fallbackOrder = 1, opts = {}) {
+  const dayNamesEN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const explicitWeekdayIdx = parseExplicitWeekdayPrefix(dayShort);
+  const isoMatch = String(opts?.isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  let y = 0;
+  let mo = 0;
+  let d = 0;
+  if (isoMatch) {
+    y = parseInt(isoMatch[1], 10);
+    mo = parseInt(isoMatch[2], 10);
+    d = parseInt(isoMatch[3], 10);
+  } else {
+    const m = String(dayShort || '').match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+    if (!m) {
+      const idx = explicitWeekdayIdx !== null
+        ? explicitWeekdayIdx
+        : Math.min(6, Math.max(0, (fallbackOrder || 1) - 1));
+      return { dayName: dayNamesEN[idx], dayOrder: idx + 1, dateText: '', isoDate: '' };
+    }
+    d = parseInt(m[1], 10);
+    mo = parseInt(m[2], 10);
+    y = m[3]
+      ? normalizeYearNum(m[3])
+      : inferYearForMonthDay(mo, d, { weekLabel: opts?.weekLabel || '', explicitWeekdayIdx });
+  }
+
+  const dateText = `${String(d).padStart(2, '0')}/${String(mo).padStart(2, '0')}`;
+  const orderIdx = weekdayIdxForDate(y, mo, d);
+  if (orderIdx < 0) {
+    const idx = explicitWeekdayIdx !== null
+      ? explicitWeekdayIdx
+      : Math.min(6, Math.max(0, (fallbackOrder || 1) - 1));
+    return { dayName: dayNamesEN[idx], dayOrder: idx + 1, dateText, isoDate: '' };
+  }
+
+  const isoDate = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   return {
     dayName: dayNamesEN[orderIdx],
     dayOrder: orderIdx + 1,
-    dateText: `${String(d).padStart(2, '0')}/${String(mo).padStart(2, '0')}`
+    dateText,
+    isoDate
   };
 }
 
@@ -92,6 +162,7 @@ export function sanitizeWeeksData(weeks) {
 
         let fixedTarget = ex.target || 'GLUTE';
         if (upperName.indexOf('REAR DELT') !== -1) fixedTarget = 'REAR DELT';
+        const isMobility = !!ex.isMobility || /^MOB-/i.test(ex.libCode || '') || String(fixedTarget).toUpperCase() === 'MOBILITY';
 
         let fixedNote = localizeLegacyText(String(ex.note || '').trim());
         if (/^[xX\-]+$/.test(fixedNote)) fixedNote = '';
@@ -105,12 +176,13 @@ export function sanitizeWeeksData(weeks) {
             done: !!l.done,
             ...(l.updatedAtMs ? { updatedAtMs: Number(l.updatedAtMs) } : {})
           }))
-          : makeLogs(ex.sets || 3, ex.load || 0, ex.reps || 8, 8.0);
+          : makeLogs(ex.sets || 3, ex.load || 0, ex.reps || 8, isMobility ? 6.0 : 8.0);
 
         cleanExList.push({
           ...ex,
           name: upperName,
           target: fixedTarget,
+          isMobility,
           note: fixedNote,
           sets: logs.length,
           logs
@@ -120,7 +192,10 @@ export function sanitizeWeeksData(weeks) {
       const isCustomSat = !!s.isCustomSaturday || s.dayOrder === 6 || /^(Thứ 7|Sat)/i.test(s.dayShort || '');
       if (cleanExList.length === 0 && !isCustomSat && !s.isBlankSession) return;
 
-      const resolved = resolveWeekdayFromShort(s.dayShort, s.dayOrder || (sIdx + 1));
+      const resolved = resolveWeekdayFromShort(s.dayShort, s.dayOrder || (sIdx + 1), {
+        weekLabel: w.label || '',
+        isoDate: s.isoDate || ''
+      });
       const fixedDayShort = resolved.dateText ? `${resolved.dayName} (${resolved.dateText})` : resolved.dayName;
 
       let fixedDateLabel = localizeLegacyText(s.dateLabel || '');
@@ -134,6 +209,7 @@ export function sanitizeWeeksData(weeks) {
         ...s,
         dayOrder: resolved.dayOrder,
         dayShort: fixedDayShort,
+        isoDate: resolved.isoDate || s.isoDate || '',
         dateLabel: fixedDateLabel,
         title: localizeLegacyText(s.title || ''),
         focus: localizeLegacyText(s.focus || ''),
@@ -351,6 +427,7 @@ export function mergeCompletedLogs(targetWeeks, sourceWeeks) {
   const sourceMap = new Map();
   sourceWeeks.forEach((sw) => {
     (sw.sessions || []).forEach((ss) => {
+      if (ss.deletedAtMs) return;
       sourceMap.set(sessionMatchKey(sw, ss), ss);
     });
   });
@@ -361,6 +438,20 @@ export function mergeCompletedLogs(targetWeeks, sourceWeeks) {
       if (!hit) return;
       tw.sessions[sIdx] = mergeSessionSmart(hit, ts);
     });
+
+    const hasSat = (tw.sessions || []).some((s) => s.dayOrder === 6 || /^Sat/i.test(s.dayShort || ''));
+    if (!hasSat) {
+      const srcWeek = sourceWeeks.find((sw) => sw.id === tw.id || Number(sw.weekNumber) === Number(tw.weekNumber));
+      if (srcWeek) {
+        (srcWeek.sessions || []).forEach((ss) => {
+          if (ss.deletedAtMs) return;
+          if (ss.isCustomSaturday || ss.dayOrder === 6) {
+            tw.sessions.push(structuredClone(ss));
+          }
+        });
+        tw.sessions.sort((a, b) => (a.dayOrder || 99) - (b.dayOrder || 99));
+      }
+    }
   });
 
   return outWeeks;
