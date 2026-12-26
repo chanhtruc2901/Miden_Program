@@ -3,6 +3,8 @@
  * and medium-fat protein swap reminder (-0.5 thumb fat).
  */
 
+import { icon } from '../../ui/icons.js';
+
 export const PORTION_META = [
   { key: 'protein', icon: '🥩', label: 'Lean Protein', unit: 'palm', plural: 'palms' },
   { key: 'carb', icon: '🍚', label: 'Carbs', unit: 'cupped handful', plural: 'cupped handfuls' },
@@ -74,6 +76,22 @@ export function renderMealCard(meal, logEntry) {
     ? `<div class="nutri-extras-row">${extras.join('<span class="nutri-extra-dot" aria-hidden="true">•</span>')}</div>`
     : '';
 
+  const aiScan = entry.aiScan && entry.aiScan.portions ? entry.aiScan : null;
+  const aiBadgeHtml = aiScan
+    ? `<div class="nutri-ai-badge mono">${icon('sparkles', 12)}<span>AI Scan · ${formatPortion(aiScan.portions.protein)}P · ${formatPortion(aiScan.portions.carb)}C · ${formatPortion(aiScan.portions.veggie)}V · ${formatPortion(aiScan.portions.fat)}F</span></div>`
+    : '';
+
+  const scanBtnHtml = `
+    <button type="button"
+      class="nutri-scan-btn"
+      data-action="scan-meal"
+      data-meal-id="${escapeHtml(meal.id)}"
+      aria-label="Scan plate for ${escapeHtml(meal.name || 'meal')}">
+      ${icon('camera', 14)}
+      <span>Scan Plate</span>
+    </button>
+  `;
+
   const swapBtnHtml = hasProtein ? `
     <button type="button"
       class="nutri-swap-toggle ${swappedMediumFat ? 'is-active' : ''}"
@@ -86,7 +104,7 @@ export function renderMealCard(meal, logEntry) {
 
   const swapAlertHtml = swappedMediumFat ? `
     <div class="nutri-swap-alert" role="status">
-      <span aria-hidden="true">⚠️</span>
+      <span aria-hidden="true">${icon('warning', 14)}</span>
       <span>Swapped to medium-fat protein: reduce oil/fat by <strong><span class="mono">0.5</span> thumb</strong> in this meal.</span>
     </div>
   ` : '';
@@ -118,8 +136,9 @@ export function renderMealCard(meal, logEntry) {
         ${mainRows}
         ${extrasHtml}
       </div>
+      ${aiBadgeHtml}
       ${swapAlertHtml}
-      ${hasProtein ? `<div class="nutri-meal-foot">${swapBtnHtml}</div>` : ''}
+      <div class="nutri-meal-foot">${scanBtnHtml}${swapBtnHtml}</div>
     </article>
   `;
 }

@@ -32,6 +32,7 @@ import {
   triggerRenderAll
 } from '../../state/appContext.js';
 import { softDeleteE1RMEntry } from '../workout/workoutView.js';
+import { renderCoachStudio, syncPlannerDesktopMode } from './coachStudio.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
 
@@ -738,6 +739,10 @@ export function renderPlannerView() {
       </div>
     `;
   }).join('');
+
+  if (syncPlannerDesktopMode()) {
+    renderCoachStudio();
+  }
 }
 
 export function cloneCurrentWeekWithOverload() {

@@ -45,6 +45,8 @@ import {
   toggleExerciseDeleteSelect,
   toggleSelectAllForDelete,
   moveExerciseInSession,
+  reorderExerciseInSession,
+  quickEditExerciseField,
   quickDeleteExercise,
   handleBulkDeleteExercises
 } from './features/workout/workoutView.js';
@@ -70,6 +72,28 @@ import {
   jumpToWeekFromChart,
   refreshRemoteLibraryInBackground
 } from './features/planner/plannerView.js';
+import {
+  syncPlannerDesktopMode,
+  setPlannerDesktopMode,
+  renderCoachStudio,
+  studioAddDay,
+  studioDuplicateDay,
+  studioDeleteDay,
+  studioCloneWeek,
+  studioUndo,
+  studioToggleDrawer,
+  studioSetInspectorMode,
+  studioToggleAllMuscles,
+  studioSelectDay,
+  studioQuickAddFromLibrary,
+  studioUpdateDayField,
+  studioUpdateExerciseField,
+  studioDuplicateExercise,
+  studioDeleteExercise,
+  studioMoveExercise,
+  studioLibSearch,
+  studioLibFilter
+} from './features/planner/coachStudio.js';
 import {
   renderStrengthView,
   openEditAnchorModal,
@@ -144,6 +168,7 @@ function switchTab(tabName) {
   const scrollEl = document.getElementById('appScroll');
   if (scrollEl) scrollEl.scrollTo({ top: 0 });
 
+  syncPlannerDesktopMode();
   renderAll();
 }
 
@@ -221,6 +246,8 @@ Object.assign(window, {
   toggleExerciseDeleteSelect,
   toggleSelectAllForDelete,
   moveExerciseInSession,
+  reorderExerciseInSession,
+  quickEditExerciseField,
   quickDeleteExercise,
   handleBulkDeleteExercises,
   // Planner & Library
@@ -240,6 +267,25 @@ Object.assign(window, {
   confirmAddExercise,
   cloneCurrentWeekWithOverload,
   jumpToWeekFromChart,
+  // Windows Coach Studio
+  setPlannerDesktopMode,
+  studioAddDay,
+  studioDuplicateDay,
+  studioDeleteDay,
+  studioCloneWeek,
+  studioUndo,
+  studioToggleDrawer,
+  studioSetInspectorMode,
+  studioToggleAllMuscles,
+  studioSelectDay,
+  studioQuickAddFromLibrary,
+  studioUpdateDayField,
+  studioUpdateExerciseField,
+  studioDuplicateExercise,
+  studioDeleteExercise,
+  studioMoveExercise,
+  studioLibSearch,
+  studioLibFilter,
   // 1RM & Plan
   openEditAnchorModal,
   closeEditAnchorModal,
@@ -274,6 +320,17 @@ Object.assign(window, {
   handleDeleteClientClick,
   switchClient
 });
+
+if (typeof window.matchMedia === 'function') {
+  const desktopMq = window.matchMedia('(min-width: 1024px)');
+  const onDesktopChange = () => {
+    if (syncPlannerDesktopMode() && ctx.appState?.activeTab === 'PLANNER') {
+      renderCoachStudio();
+    }
+  };
+  if (typeof desktopMq.addEventListener === 'function') desktopMq.addEventListener('change', onDesktopChange);
+  else if (typeof desktopMq.addListener === 'function') desktopMq.addListener(onDesktopChange);
+}
 
 window.addEventListener('popstate', () => {
   if (!ctx.appState) return;

@@ -7,6 +7,7 @@ import * as engine from './nutritionEngine.js';
 import { renderMealCard } from './MealCheckinCard.js';
 import { openPlatingGuide } from './PlatingGuideModal.js';
 import { openNutritionSetup } from './CoachNutritionModal.js';
+import { openMealScanModal } from './MealScanModal.js';
 import { icon } from '../../ui/icons.js';
 
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -192,7 +193,7 @@ function saveStepsFromInput(container) {
   });
 }
 
-function bindEvents(container) {
+function bindEvents(container, plan) {
   container.querySelectorAll('[data-action="add-water"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const delta = parseInt(btn.getAttribute('data-ml'), 10) || 0;
@@ -220,6 +221,34 @@ function bindEvents(container) {
       commitDayLog(instanceState.selectedDateKey, (dayLog) => {
         const prev = dayLog.meals[mealId] || {};
         dayLog.meals[mealId] = { ...prev, swapMediumFat: !prev.swapMediumFat };
+      });
+    });
+  });
+
+  container.querySelectorAll('[data-action="scan-meal"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mealId = btn.getAttribute('data-meal-id');
+      if (!mealId) return;
+      const activePlan = plan || engine.getDailyPlan(instanceState.clientId);
+      const meal = activePlan?.meals?.find((m) => m.id === mealId);
+      if (!meal) return;
+      const allLogs = idbStore.getNutritionLogs(instanceState.clientId);
+      const dayLog = getDayLog(allLogs, instanceState.selectedDateKey);
+      const currentEntry = dayLog.meals?.[mealId] || {};
+      openMealScanModal({
+        meal,
+        currentEntry,
+        onApply: ({ swapMediumFat, aiScan }) => {
+          commitDayLog(instanceState.selectedDateKey, (draft) => {
+            const prev = draft.meals[mealId] || {};
+            draft.meals[mealId] = {
+              ...prev,
+              done: true,
+              swapMediumFat: !!swapMediumFat,
+              aiScan
+            };
+          });
+        }
       });
     });
   });
@@ -442,5 +471,5 @@ export function renderNutritionView(container, opts = {}) {
     </div>
   `;
 
-  bindEvents(container);
+  bindEvents(container, plan);
 }

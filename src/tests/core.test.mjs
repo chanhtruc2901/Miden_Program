@@ -343,3 +343,83 @@ test('editorialCard renders 390px MiTrack workout and meal plan cards with zero 
   assert.ok(!/AIDENCOACH|MOMENTUM/i.test(mHtml));
 });
 
+test('LEGACY_LIB_ALIAS codes all exist in exerciseLibraryV3.json', async () => {
+  const { LEGACY_LIB_ALIAS } = await import('../data/libraryMeta.js');
+  const lib = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/exerciseLibraryV3.json'), 'utf8'));
+  const codes = new Set(lib.map((item) => item.code));
+  for (const [legacyName, code] of Object.entries(LEGACY_LIB_ALIAS)) {
+    assert.ok(codes.has(code), `Alias "${legacyName}" -> "${code}" missing in V3 library`);
+  }
+});
+
+test('volumeAnalytics computes direct sets, 3 hypertrophy curves, and 3 warning layers', async () => {
+  const {
+    HIGH_FATIGUE_SESSION_SETS,
+    classifyResistanceProfile,
+    analyzeWeekProgram
+  } = await import('../features/planner/volumeAnalytics.js');
+  const lib = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/exerciseLibraryV3.json'), 'utf8'));
+
+  assert.equal(classifyResistanceProfile({ name: 'B-STANCE RDL', target: 'GLUTE & HAMS', libCode: 'EX-64b' }, lib.find((i) => i.code === 'EX-64b')), 'LENGTHENED');
+  assert.equal(classifyResistanceProfile({ name: 'PLANK', target: 'ABS & CORE', libCode: '' }, null), 'EXCLUDED');
+  assert.equal(classifyResistanceProfile({ name: 'HIP MOBILITY FLOW', target: 'MOBILITY', isMobility: true }, null), 'EXCLUDED');
+
+  // High-fatigue (>22 sets) + Over MRV + >75% Shortened skew + 0 Lengthened
+  const skewedWeek = {
+    id: 'W_TEST',
+    sessions: [
+      {
+        id: 'S_1',
+        dayShort: 'Mon',
+        title: 'GLUTE BLAST',
+        exercises: [
+          { id: 'E1', name: 'HIP THRUST', target: 'GLUTE', sets: 12, resistanceProfile: 'SHORTENED', logs: Array.from({ length: 12 }, (_, i) => ({ set: i + 1, done: i < 4 })) },
+          { id: 'E2', name: 'GLUTE BRIDGE', target: 'GLUTE', sets: 22, resistanceProfile: 'SHORTENED', logs: Array.from({ length: 22 }, (_, i) => ({ set: i + 1, done: false })) },
+          { id: 'E3', name: 'HIP MOBILITY', target: 'MOBILITY', isMobility: true, sets: 3, logs: Array.from({ length: 3 }, (_, i) => ({ set: i + 1, done: true })) }
+        ]
+      }
+    ]
+  };
+
+  const planned = analyzeWeekProgram(skewedWeek, lib, { mode: 'planned' });
+  assert.equal(planned.muscleSets.GLUTE_MAX, 34);
+  assert.equal(planned.totalWorkingSets, 34);
+  assert.equal(planned.totalMobilitySets, 3);
+  assert.equal(planned.profiles.excludedSets, 3);
+  assert.equal(planned.profiles.pct.SHORTENED, 100);
+  assert.ok(planned.sessionStats[0].highFatigue && HIGH_FATIGUE_SESSION_SETS === 22);
+  assert.ok(planned.alerts.some((a) => a.category === 'volume' && a.title.includes('Over MRV')));
+  assert.ok(planned.alerts.some((a) => a.category === 'profile' && a.title.includes('No Lengthened')));
+  assert.ok(planned.alerts.some((a) => a.category === 'fatigue'));
+
+  const completed = analyzeWeekProgram(skewedWeek, lib, { mode: 'completed' });
+  assert.equal(completed.muscleSets.GLUTE_MAX, 4);
+  assert.equal(completed.totalMobilitySets, 3);
+});
+
+test('mealVisionApi demo preview & MealCheckinCard Scan Plate / aiScan badge work cleanly', async () => {
+  const { roundHalfPortion, buildDemoPlateEstimate } = await import('../services/mealVisionApi.js');
+  assert.equal(roundHalfPortion(1.24), 1);
+  assert.equal(roundHalfPortion(1.26), 1.5);
+  assert.equal(roundHalfPortion(-2), 0);
+
+  const meal = { id: 'dinner', name: 'Dinner', portions: { protein: 1.5, carb: 1.5, veggie: 1.5, fat: 1, fruit: 0, dairy: 0 } };
+  const demo = buildDemoPlateEstimate(meal, 'salmon stir-fried with oil');
+  assert.equal(demo.isDemo, true);
+  assert.equal(demo.mediumFatProteinDetected, true);
+  assert.ok(demo.portions.fat >= 1.5);
+
+  const html = renderMealCard(meal, { done: true, swapMediumFat: true, aiScan: demo });
+  assert.ok(html.includes('Scan Plate'));
+  assert.ok(html.includes('AI Scan'));
+  assert.ok(html.includes('data-action="scan-meal"'));
+});
+
+test('estimate-meal-portions Edge Function enforces x-mitrack-token, zero-storage, and Gemini 2.5 Flash', () => {
+  const fnCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/estimate-meal-portions/index.ts'), 'utf8');
+  assert.ok(fnCode.includes('mitrack_ping'), 'Must authenticate token via mitrack_ping RPC');
+  assert.ok(fnCode.includes('GEMINI_API_KEY'), 'Must read GEMINI_API_KEY from env');
+  assert.ok(fnCode.includes('gemini-2.5-flash'), 'Must use Gemini 2.5 Flash model');
+  assert.ok(fnCode.includes("req.method === 'OPTIONS'"), 'Must handle CORS preflight');
+  assert.ok(!/storage\.from\(/i.test(fnCode), 'Must stay zero-storage (never upload images)');
+});

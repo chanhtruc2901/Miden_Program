@@ -26,6 +26,7 @@ import {
 import { recomputeAllAnchorStats } from '../../services/syncEngine.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
+import { attachTouchLongPressReorder } from '../../ui/dragReorder.js';
 
 let activeLoggerExerciseId = null;
 let loggerLoadStep = 2.5;
@@ -191,6 +192,31 @@ export function renderActiveSession() {
       }).join('');
 
       const editControlsHtml = isSessionEditMode ? `
+        <div class="mobile-quick-edit" onclick="event.stopPropagation()">
+          <div class="mqe-item">
+            <span class="mqe-label">Sets</span>
+            <div class="mqe-stepper">
+              <button type="button" onclick="quickEditExerciseField('${ex.id}', 'sets', ${Math.max(1, ex.sets - 1)})" class="mqe-btn" aria-label="Decrease sets">−</button>
+              <span class="mono mqe-val">${ex.sets}</span>
+              <button type="button" onclick="quickEditExerciseField('${ex.id}', 'sets', ${Math.min(12, ex.sets + 1)})" class="mqe-btn" aria-label="Increase sets">+</button>
+            </div>
+          </div>
+          <div class="mqe-item">
+            <span class="mqe-label">Reps</span>
+            <div class="mqe-stepper">
+              <button type="button" onclick="quickEditExerciseField('${ex.id}', 'reps', ${Math.max(1, ex.reps - 1)})" class="mqe-btn" aria-label="Decrease reps">−</button>
+              <span class="mono mqe-val">${ex.reps}</span>
+              <button type="button" onclick="quickEditExerciseField('${ex.id}', 'reps', ${Math.min(50, ex.reps + 1)})" class="mqe-btn" aria-label="Increase reps">+</button>
+            </div>
+          </div>
+          <div class="mqe-item mqe-load-item">
+            <span class="mqe-label">Load</span>
+            <div class="mqe-load-row">
+              <input type="text" inputmode="decimal" value="${ex.unit === 'BW' ? '0' : ex.load}" ${ex.unit === 'BW' ? 'disabled' : ''} onchange="quickEditExerciseField('${ex.id}', 'load', this.value)" class="mqe-load-input mono" aria-label="Quick edit load">
+              <button type="button" onclick="quickEditExerciseField('${ex.id}', 'unit', '${ex.unit === 'BW' ? 'kg' : 'BW'}')" class="mqe-unit-btn mono">${ex.unit === 'BW' ? 'BW' : 'kg'}</button>
+            </div>
+          </div>
+        </div>
         <div class="ex-edit-controls" onclick="event.stopPropagation()">
           <label class="ex-select-lbl">
             <input type="checkbox" ${isSelectedDel ? 'checked' : ''} onchange="toggleExerciseDeleteSelect('${ex.id}')" class="check-input">
@@ -211,6 +237,7 @@ export function renderActiveSession() {
       return `
         <article onclick="${cardClick}" onkeydown="${cardKeydown}" role="button" tabindex="0" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
           <div class="ex-top">
+            <span class="drag-handle" aria-hidden="true" title="Hold or drag to reorder">${icon('grip', 16)}</span>
             <div class="min-w-0 ex-top-main">
               <div class="tag-row">
                 <span class="ex-idx">#${idx + 1}</span>
@@ -232,7 +259,7 @@ export function renderActiveSession() {
           ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">${icon('note', 13)}<span>${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</span></div>` : ''}
           ${isSessionEditMode ? editControlsHtml : `
             <div class="ex-footer-row">
-              <span class="ex-footer-hint">${ex.libCode ? `${icon('book', 13)}<span>Cues inside</span>` : 'Tap to log sets'}</span>
+              <span class="ex-footer-hint">${ex.libCode ? `${icon('book', 13)}<span>Cues inside</span>` : 'Hold card to reorder'}</span>
               <span class="edit-link-hint"><span>Log sets / RPE</span>${icon('chevronRight', 13)}</span>
             </div>
           `}
@@ -240,6 +267,14 @@ export function renderActiveSession() {
       `;
     }).join('');
   }
+
+  attachTouchLongPressReorder(container, {
+    itemSelector: '.ex-card',
+    handleSelector: '.drag-handle',
+    scrollContainer: document.getElementById('appScroll'),
+    holdMs: 250,
+    onReorder: reorderExerciseInSession
+  });
 
   document.getElementById('cardioTextLabel').textContent = session.cardio || '10 min post-workout stretching';
   const cardioBtn = document.getElementById('cardioToggleBtn');
@@ -537,6 +572,8 @@ function updateLoggerLiveE1rm(exName) {
 }
 
 export function openSetLoggerModal(exId) {
+  const listEl = document.getElementById('exerciseListContainer');
+  if (listEl && Date.now() < Number(listEl.dataset.suppressClickUntil || 0)) return;
   const session = getCurrentSession();
   if (!session) return;
   const ex = session.exercises.find((item) => item.id === exId);
@@ -756,6 +793,8 @@ export function toggleSessionEditMode(forceState) {
 }
 
 export function toggleExerciseDeleteSelect(exId) {
+  const listEl = document.getElementById('exerciseListContainer');
+  if (listEl && Date.now() < Number(listEl.dataset.suppressClickUntil || 0)) return;
   if (!exId) return;
   if (selectedDeleteIds.has(exId)) selectedDeleteIds.delete(exId);
   else selectedDeleteIds.add(exId);
@@ -770,6 +809,101 @@ export function toggleSelectAllForDelete() {
   else session.exercises.forEach((ex) => selectedDeleteIds.add(ex.id));
   bulkDeleteArmedUntil = 0;
   renderActiveSession();
+}
+
+export function reorderExerciseInSession(fromIdx, toIdx) {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session || !Array.isArray(session.exercises)) return;
+  if (fromIdx < 0 || toIdx < 0 || fromIdx >= session.exercises.length || toIdx >= session.exercises.length || fromIdx === toIdx) return;
+  const [moved] = session.exercises.splice(fromIdx, 1);
+  if (!moved) return;
+  session.exercises.splice(toIdx, 0, moved);
+  session.updatedAtMs = Date.now();
+  queueSessionDelta(week, session);
+  triggerRenderAll();
+  showToast('Reordered exercise');
+}
+
+export function quickEditExerciseField(exId, field, rawVal) {
+  const week = getCurrentWeek();
+  const session = getCurrentSession();
+  if (!week || !session) return;
+  const ex = session.exercises.find((item) => item.id === exId);
+  if (!ex) return;
+
+  const now = Date.now();
+  if (!Array.isArray(ex.logs)) ex.logs = makeLogs(ex.sets || 3, ex.load || 0, ex.reps || 10, ex.isMobility ? 6.0 : 8.0);
+
+  if (field === 'sets') {
+    const targetSets = Math.max(1, Math.min(12, Math.round(Number(rawVal) || ex.sets || 1)));
+    const doneCount = ex.logs.filter((l) => l.done).length;
+    if (targetSets > ex.logs.length) {
+      const last = ex.logs[ex.logs.length - 1] || { load: ex.unit === 'BW' ? 0 : (ex.load || 0), reps: ex.reps || 10, rpe: ex.isMobility ? 6.0 : 8.0 };
+      while (ex.logs.length < targetSets) {
+        ex.logs.push({
+          set: ex.logs.length + 1,
+          load: ex.unit === 'BW' ? 0 : (Number(last.load) || Number(ex.load) || 0),
+          reps: Number(last.reps) || Number(ex.reps) || 10,
+          rpe: Number(last.rpe) || (ex.isMobility ? 6.0 : 8.0),
+          done: false,
+          updatedAtMs: now
+        });
+      }
+    } else if (targetSets < ex.logs.length) {
+      // Never delete completed (done: true) sets — trim trailing undone sets only.
+      for (let i = ex.logs.length - 1; i >= 0 && ex.logs.length > targetSets; i--) {
+        if (!ex.logs[i].done) ex.logs.splice(i, 1);
+      }
+      if (ex.logs.length > targetSets && doneCount > targetSets) {
+        showToast(`Kept ${doneCount} completed set${doneCount > 1 ? 's' : ''}`);
+      }
+    }
+    ex.logs.forEach((l, i) => { l.set = i + 1; });
+    ex.sets = ex.logs.length;
+  } else if (field === 'reps') {
+    const val = Math.max(1, Math.min(50, Math.round(Number(rawVal) || ex.reps || 1)));
+    ex.reps = val;
+    ex.logs.forEach((l) => {
+      if (!l.done) {
+        l.reps = val;
+        l.updatedAtMs = now;
+      }
+    });
+  } else if (field === 'load') {
+    const parsed = parseFloat(String(rawVal).replace(',', '.'));
+    if (!Number.isFinite(parsed)) {
+      renderActiveSession();
+      return;
+    }
+    const val = Math.max(0, Math.round(parsed * 10) / 10);
+    ex.load = val;
+    ex.logs.forEach((l) => {
+      if (!l.done) {
+        l.load = val;
+        l.updatedAtMs = now;
+      }
+    });
+  } else if (field === 'unit') {
+    const nextUnit = rawVal === 'BW' ? 'BW' : 'kg';
+    ex.unit = nextUnit;
+    if (nextUnit === 'BW') {
+      ex.load = 0;
+      ex.logs.forEach((l) => {
+        if (!l.done) {
+          l.load = 0;
+          l.updatedAtMs = now;
+        }
+      });
+    }
+  } else {
+    return;
+  }
+
+  ex.updatedAtMs = now;
+  updateEstimated1RMFromExercise(ex);
+  queueSessionDelta(week, session);
+  triggerRenderAll();
 }
 
 export function moveExerciseInSession(exId, delta) {

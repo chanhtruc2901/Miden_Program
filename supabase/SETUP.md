@@ -44,3 +44,14 @@
    - Máy 1: Mở MiTrack → bấm nút **Sync** ở header → dán **URL**, **Anon Key**, **App Access Token** → bấm **Save & Test**.
    - Bấm **📋 Copy Config** → gửi chuỗi `MITRACKCFG1:...` qua Zalo/iMessage sang máy bé Mi.
    - Máy 2: Mở MiTrack → bấm **Sync** → bấm **📥 Paste & Connect** là tự động kết nối & đồng bộ 2 chiều!
+
+## Bước 4 — Bật AI Chụp Ảnh Ước Lượng Khẩu Phần (Tùy chọn, 2 lệnh)
+Tính năng **Scan Plate** trong tab *Nutrition* dùng **Gemini 2.5 Flash Vision** qua Supabase Edge Function (`zero-storage`: không lưu ảnh gốc lên server, xác thực bằng chính `x-mitrack-token` hiện có).
+1. Lấy API key miễn phí tại Google AI Studio (`GEMINI_API_KEY`).
+2. Chạy 2 lệnh sau với Supabase CLI (đã login & `supabase link` vào project):
+   ```bash
+   supabase secrets set GEMINI_API_KEY="your-gemini-api-key"
+   supabase functions deploy estimate-meal-portions --no-verify-jwt
+   ```
+3. Mở MiTrack → tab **Nutrition** → bấm **Scan Plate** trên bất kỳ bữa ăn nào để chụp và tự quy đổi phần ăn bàn tay! *(Nếu chưa deploy vẫn có nút **Try Demo Preview** để xem trước toàn bộ luồng).*
+

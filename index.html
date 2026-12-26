@@ -159,27 +159,36 @@
 
                 <!-- VIEW 2: WEEKLY PLANNER & VOLUME -->
                 <section id="viewPlanner" class="hidden view-planner stack-md" aria-label="Weekly planner and volume">
-                    <div class="card">
-                        <div class="card-header-row">
-                            <div class="min-w-0">
-                                <h2 class="section-h2">Weekly Training Volume</h2>
-                                <p class="section-sub">Completed vs. planned working sets against weekly targets</p>
-                            </div>
-                            <span id="plannerWeekBadge" class="planner-week-badge mono">Week 2</span>
-                        </div>
-                        <div id="volumeStatsGrid" class="volume-grid"></div>
-                        <div id="crossWeekVolumeChart"></div>
+                    <div class="planner-mode-bar" role="tablist" aria-label="Planner view mode">
+                        <button id="plannerModeStudioBtn" type="button" role="tab" aria-selected="true" aria-controls="coachStudioRoot" onclick="setPlannerDesktopMode('studio')" class="seg-tab active">Coach Studio</button>
+                        <button id="plannerModeOverviewBtn" type="button" role="tab" aria-selected="false" aria-controls="plannerOverviewWrap" onclick="setPlannerDesktopMode('overview')" class="seg-tab">Overview</button>
                     </div>
 
-                    <div class="card stack-sm">
-                        <div class="card-header-row wrap-row">
-                            <h3 class="section-h2 section-h2-sm">Weekly Sessions</h3>
-                            <div class="planner-actions">
-                                <button id="plannerAddSatBtn" type="button" onclick="openSaturdayModal()" class="hidden btn-soft">+ Sat</button>
-                                <button id="cloneWeekBtn" type="button" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (+2.5kg)</button>
+                    <div id="coachStudioRoot" class="hidden coach-studio-root" role="tabpanel" aria-labelledby="plannerModeStudioBtn"></div>
+
+                    <div id="plannerOverviewWrap" class="planner-overview-wrap stack-md" role="tabpanel" aria-labelledby="plannerModeOverviewBtn">
+                        <div class="card">
+                            <div class="card-header-row">
+                                <div class="min-w-0">
+                                    <h2 class="section-h2">Weekly Training Volume</h2>
+                                    <p class="section-sub">Completed vs. planned working sets against weekly targets</p>
+                                </div>
+                                <span id="plannerWeekBadge" class="planner-week-badge mono">Week 2</span>
                             </div>
+                            <div id="volumeStatsGrid" class="volume-grid"></div>
+                            <div id="crossWeekVolumeChart"></div>
                         </div>
-                        <div id="plannerSessionOverview" class="stack-sm"></div>
+
+                        <div class="card stack-sm">
+                            <div class="card-header-row wrap-row">
+                                <h3 class="section-h2 section-h2-sm">Weekly Sessions</h3>
+                                <div class="planner-actions">
+                                    <button id="plannerAddSatBtn" type="button" onclick="openSaturdayModal()" class="hidden btn-soft">+ Sat</button>
+                                    <button id="cloneWeekBtn" type="button" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (+2.5kg)</button>
+                                </div>
+                            </div>
+                            <div id="plannerSessionOverview" class="stack-sm"></div>
+                        </div>
                     </div>
                 </section>
 
