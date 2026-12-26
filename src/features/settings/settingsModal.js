@@ -52,6 +52,8 @@ import {
   populateExerciseDatalist,
   updateLibraryCountsUI
 } from '../planner/plannerView.js';
+import { openModal, closeModal } from '../../ui/modalManager.js';
+import { syncThemeToggleUI } from '../../ui/theme.js';
 
 let scannedWeeksDraft = null;
 let scannedAnchorsDraft = null;
@@ -175,11 +177,12 @@ export function openSheetSyncModal() {
     scannerEl.textContent = `Scan Program ("${tabName}")`;
   }
   updateSyncStatusUI();
-  document.getElementById('sheetSyncModal').classList.remove('hidden');
+  syncThemeToggleUI();
+  openModal('sheetSyncModal');
 }
 
 export function closeSheetSyncModal() {
-  document.getElementById('sheetSyncModal').classList.add('hidden');
+  closeModal('sheetSyncModal');
 }
 
 export async function saveAndTestSupabaseConfig() {
@@ -430,29 +433,29 @@ function renderSmartScanPreviewList() {
   if (!scannedWeeksDraft) return;
   const targetLabel = ctx.sheetConfig?.targetTab || (ctx.activeClientId === DEFAULT_CLIENT_ID ? 'Target load MIDEN' : 'Target load');
   const anchorHtml = scannedAnchorsDraft ? `
-    <div style="padding:9px 11px;border-radius:12px;background:rgba(223,202,174,0.65);border:1px solid var(--tan);font-size:11px;">
-      <strong style="color:var(--mocha);">Anchor 1RM (${escapeHtml(targetLabel)}):</strong>
-      <div style="color:var(--cocoa);margin-top:2px;">${Object.keys(scannedAnchorsDraft).map((k) => `${k}: <b>${scannedAnchorsDraft[k].anchor}kg</b>`).join(' • ')}</div>
+    <div class="scan-anchor-box">
+      <strong class="note-strong">Anchor 1RM (${escapeHtml(targetLabel)}):</strong>
+      <div style="margin-top:2px;">${Object.keys(scannedAnchorsDraft).map((k) => `${k}: <b>${scannedAnchorsDraft[k].anchor}kg</b>`).join(' • ')}</div>
     </div>
   ` : '';
 
   document.getElementById('scanPreviewList').innerHTML = anchorHtml + scannedWeeksDraft.map((w, wIdx) => `
-    <div style="padding:10px;border-radius:14px;background:#FFF;border:1px solid var(--honey);" class="stack-sm">
+    <div class="scan-week-card stack-sm">
       <div class="card-header-row">
-        <span style="font-size:12px;font-weight:800;color:var(--mocha);">${escapeHtml(w.label)}</span>
-        <span class="mono" style="font-size:11px;color:var(--cocoa);flex-shrink:0;">${w.sessions.length} sessions</span>
+        <span class="settings-card-title">${escapeHtml(w.label)}</span>
+        <span class="mono" style="font-size:11px;color:var(--text-secondary);flex-shrink:0;">${w.sessions.length} sessions</span>
       </div>
       ${w.sessions.map((s, sIdx) => `
-        <div style="padding-top:4px;border-top:1px dashed rgba(203,179,146,0.6);">
-          <div style="font-size:11px;font-weight:800;color:var(--tan);margin-bottom:4px;">${escapeHtml(s.dayShort)} — ${escapeHtml(s.title)}</div>
+        <div class="scan-session-block">
+          <div class="scan-session-title">${escapeHtml(s.dayShort)} — ${escapeHtml(s.title)}</div>
           <div style="display:flex;flex-direction:column;gap:4px;">
             ${s.exercises.map((ex, eIdx) => `
-              <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 7px;border-radius:9px;background:${ex._selected ? 'rgba(230,220,204,0.55)' : 'rgba(0,0,0,0.03)'};opacity:${ex._selected ? '1' : '0.55'};cursor:pointer;font-size:11px;">
+              <label class="scan-ex-row ${ex._selected ? '' : 'is-unselected'}">
                 <span style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <input type="checkbox" ${ex._selected ? 'checked' : ''} onchange="toggleScannedExercise(${wIdx},${sIdx},${eIdx})" style="accent-color:var(--mocha);flex-shrink:0;">
-                  <span class="truncate" style="font-weight:700;color:var(--mocha);">${escapeHtml(ex.name)}</span>
+                  <input type="checkbox" ${ex._selected ? 'checked' : ''} onchange="toggleScannedExercise(${wIdx},${sIdx},${eIdx})" class="check-input-sm">
+                  <span class="truncate" style="font-weight:700;color:var(--text-primary);">${escapeHtml(ex.name)}</span>
                 </span>
-                <span class="mono" style="font-weight:700;color:var(--cocoa);flex-shrink:0;">${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} @ ${ex.unit === 'BW' ? 'BW' : `${ex.load}kg`}</span>
+                <span class="mono" style="font-weight:700;color:var(--text-secondary);flex-shrink:0;">${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} @ ${ex.unit === 'BW' ? 'BW' : `${ex.load}kg`}</span>
               </label>
             `).join('')}
           </div>
@@ -632,11 +635,11 @@ export function renderClientList() {
 export function openClientModal() {
   closeClientForm();
   renderClientList();
-  document.getElementById('clientModal').classList.remove('hidden');
+  openModal('clientModal');
 }
 
 export function closeClientModal() {
-  document.getElementById('clientModal').classList.add('hidden');
+  closeModal('clientModal');
 }
 
 export function openClientForm(clientId) {

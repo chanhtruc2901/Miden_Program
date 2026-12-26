@@ -8,14 +8,16 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/nutrition.css';
 
+import { initTheme, toggleTheme } from './ui/theme.js';
+import { initModalManager } from './ui/modalManager.js';
 import {
   ctx,
-  initAppContext,
+  showToast,
   renderClientHeader,
   restoreNavState,
   persistNavState,
   saveStateLocal,
-  triggerRenderAll
+  initAppContext
 } from './state/appContext.js';
 import {
   renderWeekAndDays,
@@ -65,6 +67,7 @@ import {
   confirmAddExercise,
   renderPlannerView,
   cloneCurrentWeekWithOverload,
+  jumpToWeekFromChart,
   refreshRemoteLibraryInBackground
 } from './features/planner/plannerView.js';
 import {
@@ -78,6 +81,11 @@ import {
 import {
   renderNutritionView
 } from './features/nutrition/ClientNutritionView.js';
+import {
+  openShareCardModal,
+  closeShareCardModal,
+  downloadEditorialCardPng
+} from './features/export/editorialCard.js';
 import {
   updateSyncStatusUI,
   openSheetSyncModal,
@@ -107,6 +115,13 @@ import {
 } from './features/settings/settingsModal.js';
 import { ensureExerciseLibraryLoaded } from './data/libraryMeta.js';
 
+const TAB_TITLES = {
+  TRAINEE: 'Workout · MiTrack',
+  PLANNER: 'Planner · MiTrack',
+  STRENGTH: '1RM & Plan · MiTrack',
+  NUTRITION: 'Nutrition · MiTrack'
+};
+
 function switchTab(tabName) {
   const valid = ['TRAINEE', 'PLANNER', 'STRENGTH', 'NUTRITION'];
   const target = valid.includes(tabName) ? tabName : 'TRAINEE';
@@ -121,7 +136,13 @@ function switchTab(tabName) {
     const isActive = t === target;
     viewEl.classList.toggle('hidden', !isActive);
     btnEl.classList.toggle('active', isActive);
+    if (isActive) btnEl.setAttribute('aria-current', 'page');
+    else btnEl.removeAttribute('aria-current');
   });
+
+  document.title = TAB_TITLES[target] || 'MiTrack — Track it for Mi';
+  const scrollEl = document.getElementById('appScroll');
+  if (scrollEl) scrollEl.scrollTo({ top: 0 });
 
   renderAll();
 }
@@ -131,6 +152,7 @@ function renderNutritionTab() {
   if (!container) return;
   renderNutritionView(container, {
     clientId: ctx.activeClientId,
+    onShare: () => openShareCardModal('nutrition'),
     onChange: (evt) => {
       if (!ctx.syncEngine) return;
       if (evt.type === 'nutrition_log' && evt.dateKey && evt.dayLog) {
@@ -170,6 +192,11 @@ function openSessionFromPlanner(idx) {
 Object.assign(window, {
   switchTab,
   openSessionFromPlanner,
+  toggleTheme,
+  // Editorial share cards
+  openShareCardModal,
+  closeShareCardModal,
+  downloadEditorialCardPng,
   // Workout
   handleWeekChange,
   handleDayChange,
@@ -212,6 +239,7 @@ Object.assign(window, {
   deleteCustomLibraryItem,
   confirmAddExercise,
   cloneCurrentWeekWithOverload,
+  jumpToWeekFromChart,
   // 1RM & Plan
   openEditAnchorModal,
   closeEditAnchorModal,
@@ -259,7 +287,19 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', updateSyncStatusUI);
 
+// Graceful runtime error recovery toast
+window.addEventListener('error', (evt) => {
+  if (evt?.message && /Script error/i.test(evt.message)) return;
+  showToast('Something went wrong — local data is safe.');
+});
+window.addEventListener('unhandledrejection', () => {
+  showToast('Action could not finish — please retry.');
+});
+
 async function boot() {
+  initTheme();
+  initModalManager();
+
   await initAppContext({
     onRenderAll: renderAll,
     onRenderSyncStatus: updateSyncStatusUI

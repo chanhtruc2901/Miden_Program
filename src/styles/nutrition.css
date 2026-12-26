@@ -1,5 +1,6 @@
 /* =====================================================================
-   MODULE 5: NUTRITION VIEW (Pantone Warm Neutrals, no fixed/sticky)
+   MODULE 5: NUTRITION VIEW (Pantone Warm Neutrals, Light + Dark Parity)
+   Zero fixed/sticky bars inside scroll container; all inputs >= 16px.
    ===================================================================== */
 .nutri-shell {
     width: 100%;
@@ -27,52 +28,81 @@
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.08em;
-    color: var(--cocoa);
+    color: var(--text-eyebrow);
 }
 
 .nutri-source-badge {
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 800;
     color: var(--amber);
     background: var(--amber-bg);
-    border: 1px solid rgba(154, 91, 19, 0.25);
-    border-radius: 999px;
-    padding: 2px 7px;
+    border: 1px solid var(--amber-border);
+    border-radius: var(--radius-pill);
+    padding: 2px 8px;
     white-space: nowrap;
+}
+
+.nutri-source-live {
+    color: var(--sage);
+    background: var(--sage-bg);
+    border-color: var(--sage-border);
 }
 
 .nutri-page-title {
     margin: 2px 0 0;
     font-size: 20px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
     line-height: 1.2;
+    text-wrap: balance;
+}
+
+.nutri-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
 }
 
 .nutri-guide-btn {
     min-height: 40px;
-    padding: 0 12px;
-    border-radius: 999px;
-    border: 1px solid var(--honey);
-    background: var(--ivory);
-    color: var(--mocha);
+    padding: 0 11px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-primary);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 800;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     white-space: nowrap;
-    cursor: pointer;
-    box-shadow: 0 2px 6px rgba(58, 40, 25, 0.06);
+    box-shadow: var(--shadow-xs);
 }
 
-.nutri-guide-btn:active {
-    background: var(--beige);
+.nutri-guide-btn:not(:disabled):active {
+    background: var(--bg-surface-alt);
+}
+
+.nutri-icon-only-btn {
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+}
+
+.nutri-coach-btn {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: transparent;
+}
+
+.nutri-coach-btn:hover {
+    background: var(--accent-hover);
 }
 
 .nutri-summary-card {
-    background: var(--ivory);
-    border: 1px solid var(--honey);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
 }
 
 .nutri-rings-grid {
@@ -106,7 +136,7 @@
 
 .nutri-ring-track {
     fill: none;
-    stroke: var(--beige);
+    stroke: var(--bg-surface-alt);
     stroke-width: 6;
 }
 
@@ -114,7 +144,7 @@
     fill: none;
     stroke-width: 6;
     stroke-linecap: round;
-    transition: stroke-dashoffset 0.25s ease, stroke 0.25s ease;
+    transition: stroke-dashoffset 250ms var(--ease-out), stroke 220ms ease-out;
 }
 
 .nutri-ring-center {
@@ -123,28 +153,28 @@
     font-variant-numeric: tabular-nums;
     font-size: 11px;
     font-weight: 700;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-ring-label {
     margin-top: 6px;
     font-size: 11.5px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-ring-sub {
     margin-top: 1px;
     font-size: 10.5px;
     font-weight: 600;
-    color: var(--cocoa);
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
 .nutri-quick-divider {
     height: 1px;
-    background: var(--beige);
+    background: var(--border-hairline);
     width: 100%;
 }
 
@@ -157,9 +187,12 @@
 }
 
 .nutri-quick-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 12.5px;
     font-weight: 700;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-water-actions {
@@ -172,24 +205,23 @@
     min-height: 40px;
     min-width: 56px;
     padding: 0 11px;
-    border-radius: 12px;
-    border: 1px solid var(--honey);
-    background: var(--white);
-    color: var(--mocha);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+    color: var(--text-primary);
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-size: 12.5px;
     font-weight: 700;
-    cursor: pointer;
 }
 
-.nutri-chip-btn:active {
-    background: var(--beige);
+.nutri-chip-btn:not(:disabled):active {
+    background: var(--bg-surface-alt);
 }
 
 .nutri-chip-muted {
-    background: var(--glazed);
-    color: var(--cocoa);
+    background: var(--bg-surface-soft);
+    color: var(--text-secondary);
     min-width: 48px;
 }
 
@@ -198,44 +230,44 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    max-width: 205px;
+    max-width: 210px;
 }
 
 .nutri-steps-input {
     flex: 1;
     min-width: 0;
-    min-height: 40px;
+    min-height: 42px;
     padding: 6px 10px;
-    border-radius: 12px;
-    border: 1px solid var(--honey);
-    background: var(--white);
-    color: var(--mocha);
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--border-subtle);
+    background: var(--bg-input);
+    color: var(--text-primary);
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-size: 16px;
     font-weight: 700;
+    outline: none;
+    transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
 }
 
 .nutri-steps-input:focus {
-    outline: none;
-    border-color: var(--mocha);
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px var(--border-focus-ring);
 }
 
 .nutri-steps-save-btn {
-    min-height: 40px;
-    min-width: 52px;
+    min-height: 42px;
+    min-width: 54px;
     padding: 0 12px;
-    border-radius: 12px;
-    border: none;
-    background: var(--mocha);
-    color: var(--white);
+    border-radius: var(--radius-md);
+    background: var(--accent);
+    color: var(--accent-text);
     font-size: 12.5px;
-    font-weight: 700;
-    cursor: pointer;
+    font-weight: 800;
 }
 
-.nutri-steps-save-btn:active {
-    background: var(--mocha-hover);
+.nutri-steps-save-btn:hover {
+    background: var(--accent-hover);
 }
 
 .nutri-section-head {
@@ -248,28 +280,28 @@
 
 .nutri-section-title {
     margin: 0;
-    font-size: 14px;
+    font-size: 14.5px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-section-hint {
     font-size: 11.5px;
     font-weight: 700;
-    color: var(--cocoa);
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
 
 /* Meal Check-in Cards */
 .nutri-meal-card {
-    background: var(--ivory);
-    border: 1.5px solid var(--honey);
-    transition: border-color 0.2s ease, background-color 0.2s ease;
+    background: var(--bg-surface);
+    border: 1.5px solid var(--border-subtle);
+    transition: border-color 180ms ease-out, background-color 180ms ease-out;
 }
 
 .nutri-meal-card.is-done {
-    border-color: var(--sage);
-    background: var(--sage-bg);
+    border-color: var(--sage-border);
+    background: var(--ex-done-bg);
 }
 
 .nutri-meal-head {
@@ -290,32 +322,32 @@
     margin: 0;
     font-size: 15px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-meal-sub {
     margin: 2px 0 0;
     font-size: 12px;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-done-badge {
     font-size: 10.5px;
     font-weight: 800;
     color: var(--sage);
-    background: rgba(46, 107, 78, 0.14);
-    border-radius: 999px;
+    background: var(--sage-soft);
+    border-radius: var(--radius-pill);
     padding: 2px 8px;
 }
 
 .nutri-check-btn {
     min-height: 40px;
-    min-width: 106px;
+    min-width: 104px;
     padding: 0 12px;
-    border-radius: 12px;
-    border: 1.5px solid var(--honey);
-    background: var(--white);
-    color: var(--mocha);
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--border-subtle);
+    background: var(--bg-input);
+    color: var(--text-primary);
     font-size: 12px;
     font-weight: 800;
     display: inline-flex;
@@ -323,13 +355,12 @@
     justify-content: center;
     gap: 6px;
     flex-shrink: 0;
-    cursor: pointer;
 }
 
 .nutri-check-btn.is-done {
     border-color: var(--sage);
     background: var(--sage);
-    color: var(--white);
+    color: var(--sage-text-on);
 }
 
 .nutri-check-icon {
@@ -338,7 +369,7 @@
     justify-content: center;
     width: 16px;
     height: 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     border: 1.5px solid currentColor;
     font-size: 10px;
     line-height: 1;
@@ -355,10 +386,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 10px;
+    padding: 7px 10px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.65);
-    border: 1px solid rgba(203, 179, 146, 0.55);
+    background: var(--bg-surface-card-inner);
+    border: 1px solid var(--border-hairline);
 }
 
 .nutri-portion-icon {
@@ -373,7 +404,7 @@
     min-width: 0;
     font-size: 12.5px;
     font-weight: 600;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-portion-value {
@@ -381,7 +412,7 @@
     align-items: baseline;
     gap: 4px;
     font-size: 12.5px;
-    color: var(--mocha);
+    color: var(--text-primary);
     white-space: nowrap;
 }
 
@@ -394,15 +425,15 @@
 
 .nutri-portion-unit {
     font-size: 11.5px;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-portion-delta {
     font-size: 10.5px;
-    font-weight: 700;
+    font-weight: 800;
     color: var(--amber);
     background: var(--amber-bg);
-    padding: 1px 5px;
+    padding: 1px 6px;
     border-radius: 6px;
     margin-left: 2px;
 }
@@ -418,24 +449,24 @@
 .nutri-extra-pill {
     font-size: 12px;
     font-weight: 600;
-    color: var(--mocha);
-    background: rgba(223, 202, 174, 0.45);
-    border-radius: 999px;
+    color: var(--text-primary);
+    background: var(--bg-surface-muted);
+    border-radius: var(--radius-pill);
     padding: 3px 9px;
     font-variant-numeric: tabular-nums;
 }
 
 .nutri-extra-dot {
-    color: var(--tan);
+    color: var(--text-kicker);
     font-weight: 800;
 }
 
 .nutri-swap-alert {
     margin-top: 8px;
     padding: 8px 10px;
-    border-radius: 10px;
+    border-radius: 0 10px 10px 0;
     background: var(--amber-bg);
-    border: 1px solid rgba(154, 91, 19, 0.35);
+    border-left: 2.5px solid var(--amber);
     color: var(--amber);
     font-size: 12px;
     line-height: 1.4;
@@ -454,12 +485,11 @@
     min-height: 40px;
     padding: 0 12px;
     border-radius: 10px;
-    border: 1px dashed var(--tan);
+    border: 1px dashed var(--border-strong);
     background: transparent;
-    color: var(--cocoa);
+    color: var(--text-secondary);
     font-size: 11.5px;
     font-weight: 700;
-    cursor: pointer;
 }
 
 .nutri-swap-toggle.is-active {
@@ -471,8 +501,8 @@
 
 /* 7-Day Adherence Strip */
 .nutri-adherence-card {
-    background: var(--ivory);
-    border: 1px solid var(--honey);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
 }
 
 .nutri-adherence-head {
@@ -485,15 +515,18 @@
 .nutri-adherence-sub {
     margin: 2px 0 0;
     font-size: 11.5px;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-streak-pill {
-    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
     font-weight: 800;
-    color: var(--mocha);
-    background: var(--beige);
-    border-radius: 999px;
+    color: var(--text-primary);
+    background: var(--bg-surface-alt);
+    border-radius: var(--radius-pill);
     padding: 5px 10px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
@@ -506,9 +539,9 @@
 }
 
 .nutri-day-dot-btn {
-    min-height: 62px;
+    min-height: 64px;
     padding: 4px 2px;
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     border: 1px solid transparent;
     background: transparent;
     display: flex;
@@ -516,45 +549,44 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    cursor: pointer;
 }
 
 .nutri-day-dot-btn.is-selected {
-    background: rgba(223, 202, 174, 0.45);
-    border-color: var(--honey);
+    background: var(--bg-surface-muted);
+    border-color: var(--border-strong);
 }
 
 .nutri-day-dot-label {
     font-size: 10.5px;
     font-weight: 700;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-day-dot-label.is-today {
-    color: var(--mocha);
+    color: var(--text-primary);
     font-weight: 800;
 }
 
 .nutri-day-dot {
     width: 24px;
     height: 24px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 11px;
     font-weight: 800;
-    color: var(--white);
+    color: var(--sage-text-on);
 }
 
 .nutri-day-dot.is-sage { background: var(--sage); }
-.nutri-day-dot.is-amber { background: var(--amber); }
-.nutri-day-dot.is-empty { background: var(--beige); border: 1px solid var(--honey); }
+.nutri-day-dot.is-amber { background: var(--amber); color: var(--text-inverse); }
+.nutri-day-dot.is-empty { background: var(--bg-surface-alt); border: 1px solid var(--border-subtle); }
 
 .nutri-day-dot-num {
     font-size: 10px;
     font-weight: 600;
-    color: var(--cocoa);
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
 
@@ -571,19 +603,19 @@
     align-items: center;
     gap: 5px;
     font-size: 11px;
-    color: var(--cocoa);
+    color: var(--text-secondary);
 }
 
 .nutri-legend-dot {
     width: 9px;
     height: 9px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     display: inline-block;
 }
 
 .nutri-legend-dot.is-sage { background: var(--sage); }
 .nutri-legend-dot.is-amber { background: var(--amber); }
-.nutri-legend-dot.is-empty { background: var(--beige); border: 1px solid var(--honey); }
+.nutri-legend-dot.is-empty { background: var(--bg-surface-alt); border: 1px solid var(--border-subtle); }
 
 /* Plating Guide Modal */
 .nutri-modal-header {
@@ -597,7 +629,8 @@
     margin: 2px 0 0;
     font-size: 19px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
+    text-wrap: balance;
 }
 
 .nutri-touch-target {
@@ -607,7 +640,7 @@
 
 .nutri-full-btn {
     width: 100%;
-    min-height: 44px;
+    min-height: 46px;
 }
 
 .nutri-rule-card {
@@ -615,33 +648,33 @@
     align-items: flex-start;
     gap: 10px;
     padding: 12px;
-    border-radius: 14px;
-    background: var(--white);
-    border: 1px solid var(--honey);
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
 }
 
 .nutri-rule-card.nutri-rule-amber {
     background: var(--amber-bg);
-    border-color: rgba(154, 91, 19, 0.35);
+    border-color: var(--amber-border);
 }
 
 .nutri-rule-badge {
     width: 24px;
     height: 24px;
-    border-radius: 999px;
-    background: var(--mocha);
-    color: var(--white);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--accent-text);
     font-family: var(--font-mono);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
 }
 
-.nutri-rule-badge-amber { background: var(--amber); }
-.nutri-rule-badge-sage { background: var(--sage); }
+.nutri-rule-badge-amber { background: var(--amber); color: var(--text-inverse); }
+.nutri-rule-badge-sage { background: var(--sage); color: var(--sage-text-on); }
 
 .nutri-rule-inline-title {
     display: flex;
@@ -653,21 +686,22 @@
     margin: 0;
     font-size: 13.5px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-rule-text {
     margin: 4px 0 0;
     font-size: 12.5px;
-    line-height: 1.45;
-    color: var(--cocoa);
+    line-height: 1.48;
+    color: var(--text-secondary);
+    text-wrap: pretty;
 }
 
 .nutri-swap-group {
     padding: 10px 12px;
-    border-radius: 12px;
-    background: var(--white);
-    border: 1px solid var(--beige);
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border-hairline);
 }
 
 .nutri-swap-title {
@@ -676,7 +710,7 @@
     gap: 6px;
     font-size: 12.5px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
     margin-bottom: 6px;
 }
 
@@ -688,44 +722,23 @@
 
 .nutri-swap-chip {
     font-size: 11.5px;
-    color: var(--cocoa);
-    background: var(--glazed);
-    border-radius: 999px;
+    color: var(--text-secondary);
+    background: var(--bg-surface-soft);
+    border-radius: var(--radius-pill);
     padding: 4px 9px;
 }
 
-/* Nutrition Engine Macro Strip & Coach Modal */
-.nutri-header-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-.nutri-coach-btn {
-    background: var(--mocha);
-    color: var(--white);
-    border-color: var(--mocha);
-}
-
-.nutri-coach-btn:active {
-    background: var(--mocha-hover);
-}
-
-.nutri-source-live {
-    color: var(--sage);
-    background: var(--sage-bg);
-    border-color: rgba(46, 107, 78, 0.25);
-}
-
+/* Macro Strip & Coach Setup Preview (Hero surface) */
 .nutri-macro-strip {
-    background: var(--mocha);
-    color: var(--ivory);
-    border-radius: 16px;
+    background: var(--bg-hero);
+    color: var(--text-hero);
+    border: 1px solid var(--border-hero-chip);
+    border-radius: var(--radius-lg);
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 8px;
+    box-shadow: var(--shadow-hero);
 }
 
 .nutri-macro-strip-top {
@@ -739,54 +752,54 @@
 .nutri-ms-kcal {
     font-size: 18px;
     font-weight: 800;
-    color: var(--white);
+    color: var(--text-hero-strong);
     font-variant-numeric: tabular-nums;
 }
 
 .nutri-ms-kcal small {
     font-size: 11.5px;
     font-weight: 600;
-    color: var(--beige);
+    color: var(--text-hero-muted);
 }
 
 .nutri-ms-meta {
     font-size: 11px;
-    color: var(--honey);
+    color: var(--text-hero-subtle);
     font-variant-numeric: tabular-nums;
 }
 
 .nutri-match-pill {
     font-size: 10.5px;
     font-weight: 800;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     padding: 2px 8px;
     font-variant-numeric: tabular-nums;
 }
 
 .nutri-match-pill.is-sage {
     background: var(--sage);
-    color: var(--white);
+    color: var(--sage-text-on);
 }
 
 .nutri-match-pill.is-amber {
     background: var(--amber);
-    color: var(--white);
+    color: var(--text-inverse);
 }
 
 .nutri-macro-strip-bars {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
-    font-size: 11px;
-    color: var(--beige);
+    font-size: 11.5px;
+    color: var(--text-hero-muted);
     font-variant-numeric: tabular-nums;
     text-align: center;
-    border-top: 1px solid rgba(203, 179, 146, 0.28);
+    border-top: 1px solid var(--bg-hero-divider);
     padding-top: 8px;
 }
 
 .nutri-macro-strip-bars b {
-    color: var(--white);
+    color: var(--text-hero-strong);
 }
 
 .nutri-meal-icon {
@@ -795,10 +808,11 @@
 }
 
 .nutri-preview-box {
-    background: var(--mocha);
-    color: var(--ivory);
-    border-radius: 16px;
-    padding: 12px;
+    background: var(--bg-hero);
+    color: var(--text-hero);
+    border: 1px solid var(--border-hero-chip);
+    border-radius: var(--radius-lg);
+    padding: 13px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -815,20 +829,20 @@
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.06em;
-    color: var(--honey);
+    color: var(--text-hero-subtle);
 }
 
 .nutri-preview-kcal {
     font-size: 22px;
     font-weight: 800;
-    color: var(--white);
+    color: var(--text-hero-strong);
     font-variant-numeric: tabular-nums;
 }
 
 .nutri-preview-kcal small {
     font-size: 12px;
     font-weight: 600;
-    color: var(--beige);
+    color: var(--text-hero-muted);
 }
 
 .nutri-preview-metrics {
@@ -836,11 +850,11 @@
     flex-wrap: wrap;
     gap: 6px 10px;
     font-size: 10.5px;
-    color: var(--beige);
+    color: var(--text-hero-muted);
 }
 
 .nutri-preview-metrics b {
-    color: var(--white);
+    color: var(--text-hero-strong);
 }
 
 .nutri-preview-macros {
@@ -850,8 +864,8 @@
 }
 
 .nutri-pm-chip {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(203, 179, 146, 0.25);
+    background: var(--bg-hero-chip);
+    border: 1px solid var(--border-hero-chip);
     border-radius: 10px;
     padding: 6px 4px;
     text-align: center;
@@ -862,36 +876,36 @@
 
 .nutri-pm-lbl {
     font-size: 10px;
-    color: var(--honey);
+    color: var(--text-hero-subtle);
     font-weight: 700;
 }
 
 .nutri-pm-val {
     font-size: 14px;
     font-weight: 800;
-    color: var(--white);
+    color: var(--text-hero-strong);
 }
 
 .nutri-pm-pct {
     font-size: 9.5px;
-    color: var(--beige);
+    color: var(--text-hero-muted);
 }
 
 .nutri-preview-water {
     font-size: 11px;
-    color: var(--beige);
-    border-top: 1px solid rgba(203, 179, 146, 0.25);
+    color: var(--text-hero-muted);
+    border-top: 1px solid var(--bg-hero-divider);
     padding-top: 6px;
 }
 
 .nutri-preview-water b {
-    color: var(--white);
+    color: var(--text-hero-strong);
 }
 
 .nutri-form-section {
-    background: var(--white);
-    border: 1px solid var(--beige);
-    border-radius: 14px;
+    background: var(--bg-surface-card-inner);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
     padding: 12px;
 }
 
@@ -899,7 +913,7 @@
     margin: 0 0 8px;
     font-size: 12.5px;
     font-weight: 800;
-    color: var(--mocha);
+    color: var(--text-primary);
 }
 
 .nutri-seg-row {
@@ -914,19 +928,18 @@
     min-height: 40px;
     padding: 0 8px;
     border-radius: 10px;
-    border: 1px solid var(--honey);
-    background: var(--ivory);
-    color: var(--cocoa);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
     font-size: 12px;
     font-weight: 700;
-    cursor: pointer;
     white-space: nowrap;
 }
 
 .nutri-seg-btn.is-active {
-    background: var(--mocha);
-    color: var(--white);
-    border-color: var(--mocha);
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
 }
 
 .nutri-grid-2 {
@@ -947,30 +960,64 @@
     gap: 4px;
     font-size: 11px;
     font-weight: 700;
-    color: var(--cocoa);
+    color: var(--text-secondary);
     min-width: 0;
 }
 
+/* >= 16px enforced on BOTH inputs and selects to eliminate iOS Safari auto-zoom */
 .nutri-input,
 .nutri-select {
     width: 100%;
     min-width: 0;
-    min-height: 40px;
+    min-height: 42px;
     padding: 6px 10px;
     border-radius: 10px;
-    border: 1px solid var(--honey);
-    background: var(--ivory);
-    color: var(--mocha);
+    border: 1.5px solid var(--border-subtle);
+    background-color: var(--bg-input);
+    color: var(--text-primary);
     font-size: 16px;
     font-weight: 600;
+    outline: none;
+    transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
+    appearance: none;
+    -webkit-appearance: none;
 }
 
 .nutri-select {
-    font-size: 13px;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    padding-right: 30px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.nutri-input:focus,
+.nutri-select:focus {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px var(--border-focus-ring);
 }
 
 .nutri-modal-actions {
     display: grid;
     grid-template-columns: 1fr 1.6fr;
     gap: 8px;
+}
+
+/* Desktop 2-Column Layout (>= 1024px) — Preserves Mobile DOM Order */
+@media (min-width: 1024px) {
+    .nutri-shell {
+        display: grid;
+        grid-template-columns: 370px minmax(0, 1fr);
+        column-gap: 18px;
+        row-gap: 14px;
+        align-items: start;
+    }
+
+    .nutri-header-bar   { grid-column: 1 / -1; grid-row: 1; }
+    .nutri-macro-strip  { grid-column: 1; grid-row: 2; }
+    .nutri-summary-card { grid-column: 1; grid-row: 3; }
+    .nutri-meals-section { grid-column: 2; grid-row: 2 / span 4; }
+    .nutri-adherence-card { grid-column: 1; grid-row: 4; }
 }

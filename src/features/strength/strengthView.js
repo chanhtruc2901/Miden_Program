@@ -12,8 +12,16 @@ import {
   showToast
 } from '../../state/appContext.js';
 import { sanitizeAndDedupeE1RMHistory } from '../../services/syncEngine.js';
+import { openModal, closeModal } from '../../ui/modalManager.js';
 
 let editingAnchorLift = null;
+
+function anchorFor(i, n) {
+  if (n <= 1) return 'middle';
+  if (i === 0) return 'start';
+  if (i === n - 1) return 'end';
+  return 'middle';
+}
 
 export function renderStrengthView() {
   const grid = document.getElementById('anchor1RMGrid');
@@ -24,18 +32,18 @@ export function renderStrengthView() {
     const info = ctx.appState.anchors[lift] || { anchor: 0, latest: 0, peak: 0, tests: 0 };
     const diff = Math.round((info.latest - info.anchor) * 10) / 10;
     const diffBadge = diff > 0
-      ? `<span class="mono" style="font-size:10px;font-weight:800;color:var(--sage);">+${diff}kg</span>`
+      ? `<span class="mono delta-sage">+${diff}kg</span>`
       : (diff < 0
-        ? `<span class="mono" style="font-size:10px;font-weight:800;color:var(--amber);">${diff}kg</span>`
-        : '<span class="mono" style="font-size:10px;color:var(--cocoa);">Steady</span>');
+        ? `<span class="mono delta-amber">${diff}kg</span>`
+        : '<span class="mono delta-muted">Steady</span>');
     return `
       <button type="button" onclick="openEditAnchorModal('${lift}')" class="anchor-card">
         <div class="card-header-row">
-          <span style="font-size:11px;font-weight:800;color:var(--mocha);">${lift}</span>
+          <span class="anchor-card-name">${lift}</span>
           ${diffBadge}
         </div>
-        <div class="mono" style="margin-top:4px;font-size:20px;font-weight:800;color:var(--mocha);">${info.anchor} <span style="font-size:12px;font-weight:600;">kg</span></div>
-        <p class="mono" style="margin:3px 0 0;font-size:10px;color:var(--cocoa);">Latest: ${info.latest}kg • Peak: ${info.peak}kg</p>
+        <div class="mono anchor-card-val">${info.anchor} <span class="anchor-card-unit">kg</span></div>
+        <p class="mono anchor-card-meta">Latest: ${info.latest}kg • Peak: ${info.peak}kg</p>
       </button>
     `;
   }).join('');
@@ -50,11 +58,11 @@ export function openEditAnchorModal(lift) {
   const cur = (ctx.appState.anchors[lift] && ctx.appState.anchors[lift].anchor) || 60;
   document.getElementById('editAnchorTitle').textContent = `Update Anchor 1RM — ${lift}`;
   document.getElementById('editAnchorInput').value = cur;
-  document.getElementById('editAnchorModal').classList.remove('hidden');
+  openModal('editAnchorModal');
 }
 
 export function closeEditAnchorModal() {
-  document.getElementById('editAnchorModal').classList.add('hidden');
+  closeModal('editAnchorModal');
   editingAnchorLift = null;
 }
 
@@ -92,7 +100,7 @@ export function renderE1RMChart() {
   const filterRow = document.getElementById('chartLiftFilterRow');
   if (filterRow) {
     filterRow.innerHTML = lifts.map((l) => `
-      <button type="button" onclick="setChartLiftFilter('${l}')" class="lift-filter-btn ${l === activeLift ? 'active' : ''}">${l}</button>
+      <button type="button" onclick="setChartLiftFilter('${l}')" class="lift-filter-btn ${l === activeLift ? 'active' : ''}" aria-pressed="${l === activeLift ? 'true' : 'false'}">${l}</button>
     `).join('');
   }
 
@@ -105,7 +113,11 @@ export function renderE1RMChart() {
 
   const anchorVal = (ctx.appState.anchors[activeLift] && ctx.appState.anchors[activeLift].anchor) || 80;
   if (points.length === 0) {
-    container.innerHTML = `<p style="font-size:12px;color:var(--cocoa);text-align:center;padding:18px 0;">No Est. 1RM data for ${activeLift} yet. Complete sets to auto-log.</p>`;
+    container.innerHTML = `
+      <div class="empty-state-card">
+        <p class="empty-state-sub">No Est. 1RM data for <strong>${escapeHtml(activeLift)}</strong> yet. Complete working sets to auto-log progression.</p>
+      </div>
+    `;
     return;
   }
 
@@ -114,47 +126,68 @@ export function renderE1RMChart() {
   const maxV = Math.ceil(Math.max(...vals) + 4);
   const spanV = Math.max(4, maxV - minV);
 
-  const W = 360; const H = 165; const padL = 34; const padR = 16; const padT = 18; const padB = 28;
+  const W = 360;
+  const H = 172;
+  const padL = 36;
+  const padR = 18;
+  const padT = 22;
+  const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const yOf = (v) => padT + plotH - ((v - minV) / spanV) * plotH;
   const xOf = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + (idx / (points.length - 1)) * plotW);
 
-  const anchorY = yOf(anchorVal).toFixed(1);
+  const anchorYNum = yOf(anchorVal);
+  const anchorY = anchorYNum.toFixed(1);
   const polyPts = points.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.e1rm).toFixed(1)}`).join(' ');
 
+  const peakVal = Math.max(...points.map((p) => Number(p.e1rm)));
+  const peakIdx = points.findIndex((p) => Number(p.e1rm) === peakVal);
+  const labelStep = points.length > 6 ? Math.ceil(points.length / 5) : 1;
+
   const dotsHtml = points.map((p, i) => {
-    const cx = xOf(i).toFixed(1);
-    const cy = yOf(p.e1rm).toFixed(1);
+    const cxNum = xOf(i);
+    const cyNum = yOf(p.e1rm);
+    const cx = cxNum.toFixed(1);
+    const cy = cyNum.toFixed(1);
     const shortDate = String(p.date || '').slice(0, 5);
+    const ta = anchorFor(i, points.length);
+    const isEdgeOrPeak = i === 0 || i === points.length - 1 || i === peakIdx;
+    const showVal = points.length <= 6 || isEdgeOrPeak || (i % labelStep === 0);
+    const showDate = points.length <= 6 || i === 0 || i === points.length - 1 || (i % labelStep === 0);
+
+    // Push value label below dot when close to the top or colliding with the dashed anchor label
+    const nearAnchorTop = Math.abs(cyNum - anchorYNum) < 12 && cyNum > anchorYNum;
+    const valY = (cyNum - padT < 16 || nearAnchorTop) ? (cyNum + 15).toFixed(1) : (cyNum - 9).toFixed(1);
+
     return `
       <g>
-        <circle cx="${cx}" cy="${cy}" r="4.5" fill="${p.source === 'app' ? '#2E6B4E' : '#3A2819'}" stroke="#F5EFE6" stroke-width="1.5" />
-        <text x="${cx}" y="${(Number(cy) - 8).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#3A2819" font-family="Roboto Mono, monospace">${p.e1rm}</text>
-        <text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="9" fill="#6C5042" font-family="Roboto Mono, monospace">${escapeHtml(shortDate)}</text>
+        <circle cx="${cx}" cy="${cy}" r="${i === peakIdx ? '4.8' : '4'}" fill="${p.source === 'app' ? 'var(--sage)' : 'var(--accent)'}" stroke="var(--bg-surface)" stroke-width="1.6" />
+        ${showVal ? `<text x="${cx}" y="${valY}" text-anchor="${ta}" font-size="9.5" font-weight="700" fill="var(--text-primary)" font-family="var(--font-mono)">${p.e1rm}</text>` : ''}
+        ${showDate ? `<text x="${cx}" y="${H - 8}" text-anchor="${ta}" font-size="9.5" fill="var(--text-muted)" font-family="var(--font-mono)">${escapeHtml(shortDate)}</text>` : ''}
       </g>
     `;
   }).join('');
 
   const latest = points[points.length - 1].e1rm;
-  const peak = Math.max(...points.map((p) => Number(p.e1rm)));
-  const pctAnchor = Math.round((latest / anchorVal) * 100);
+  const pctAnchor = anchorVal > 0 ? Math.round((latest / anchorVal) * 100) : 0;
 
   container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;overflow:visible;" role="img" aria-label="Est. 1RM Progression Chart for ${activeLift}">
-      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#CBB392" stroke-width="1"/>
-      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#CBB392" stroke-width="1"/>
-      <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" font-size="9" fill="#6C5042" font-family="Roboto Mono, monospace">${maxV}</text>
-      <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="#6C5042" font-family="Roboto Mono, monospace">${minV}</text>
-      <line x1="${padL}" y1="${anchorY}" x2="${W - padR}" y2="${anchorY}" stroke="#A77E5F" stroke-width="1.2" stroke-dasharray="4 3" />
-      <text x="${W - padR}" y="${(Number(anchorY) - 4).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="700" fill="#A77E5F" font-family="Roboto Mono, monospace">Anchor ${anchorVal}kg</text>
-      ${points.length > 1 ? `<polyline fill="none" stroke="#3A2819" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" />` : ''}
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;" role="img" aria-label="Est. 1RM Progression Chart for ${escapeHtml(activeLift)}">
+      <title>Est. 1RM Progression for ${escapeHtml(activeLift)}</title>
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border-subtle)" stroke-width="1"/>
+      <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" font-size="9.5" fill="var(--text-muted)" font-family="var(--font-mono)">${maxV}</text>
+      <text x="${padL - 6}" y="${padT + plotH}" text-anchor="end" font-size="9.5" fill="var(--text-muted)" font-family="var(--font-mono)">${minV}</text>
+      <line x1="${padL}" y1="${anchorY}" x2="${W - padR}" y2="${anchorY}" stroke="var(--border-strong)" stroke-width="1.25" stroke-dasharray="4 3" />
+      <text x="${W - padR}" y="${(anchorYNum - padT < 14 ? anchorYNum + 12 : anchorYNum - 5).toFixed(1)}" text-anchor="end" font-size="9" font-weight="700" fill="var(--text-kicker)" font-family="var(--font-mono)">Anchor ${anchorVal}kg</text>
+      ${points.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}" />` : ''}
       ${dotsHtml}
     </svg>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;padding:8px 11px;border-radius:12px;background:rgba(230,220,204,0.75);font-size:11px;color:var(--cocoa);">
-      <span>Tests: <strong class="mono" style="color:var(--mocha);">${points.length}</strong></span>
-      <span>Peak: <strong class="mono" style="color:var(--mocha);">${peak}kg</strong></span>
-      <span>Latest: <strong class="mono" style="color:var(--mocha);">${latest}kg (${pctAnchor}%)</strong></span>
+    <div class="chart-summary-row mono">
+      <span>Tests: <strong>${points.length}</strong></span>
+      <span>Peak: <strong>${peakVal}kg</strong></span>
+      <span>Latest: <strong>${latest}kg (${pctAnchor}%)</strong></span>
     </div>
   `;
 }
@@ -192,12 +225,12 @@ export function renderMesoRoadmap() {
   el.innerHTML = phases.map((p) => {
     const isCur = p.id === activeMeso;
     return `
-      <div style="padding:12px;border-radius:16px;background:${isCur ? 'rgba(223,202,174,0.65)' : 'rgba(230,220,204,0.55)'};border:1px solid ${isCur ? 'var(--tan)' : 'var(--honey)'};">
+      <div class="meso-card ${isCur ? 'is-active' : ''}">
         <div class="card-header-row">
-          <span style="font-size:12px;font-weight:800;color:var(--mocha);">${p.title}</span>
-          ${isCur ? '<span style="padding:2px 8px;border-radius:999px;background:var(--mocha);color:#FFF;font-size:10px;font-weight:800;flex-shrink:0;">Active</span>' : ''}
+          <span class="meso-title">${p.title}</span>
+          ${isCur ? '<span class="meso-active-pill">Active</span>' : ''}
         </div>
-        <p style="margin:4px 0 0;font-size:11px;color:var(--cocoa);">${p.desc}</p>
+        <p class="meso-desc">${p.desc}</p>
       </div>
     `;
   }).join('');

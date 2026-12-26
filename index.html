@@ -9,7 +9,20 @@
     <meta name="apple-mobile-web-app-title" content="MiTrack">
     <meta name="theme-color" content="#E6DCCC">
     <meta name="description" content="MiTrack — Track it for Mi. Offline-first Workout Tracker, Planner, 1RM Autoregulation, Nutrition & Supabase Sync.">
-    <title>MiTrack — Track it for Mi</title>
+    <title>Workout · MiTrack</title>
+
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('mitrack_theme_v1');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var theme = (saved === 'dark' || saved === 'light') ? saved : (prefersDark ? 'dark' : 'light');
+                document.documentElement.dataset.theme = theme;
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.setAttribute('content', theme === 'dark' ? '#18130F' : '#E6DCCC');
+            } catch (e) {}
+        })();
+    </script>
 
     <link id="appleTouchIcon" rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
     <link id="faviconIcon" rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
@@ -20,329 +33,357 @@
 </head>
 <body>
 
-    <!-- Top App Header -->
-    <header class="app-header">
-        <div class="header-inner">
-            <div class="brand-wrap">
-                <div class="brand-logo" aria-hidden="true">
-                    <img src="./icon-192.png" alt="MiTrack logo" width="40" height="40" style="width:100%;height:100%;display:block;object-fit:cover;">
-                </div>
-                <div class="min-w-0" style="flex:1;">
-                    <div class="brand-title-row">
-                        <h1 class="brand-title truncate">MiTrack</h1>
-                        <span id="brandBadge" class="brand-badge truncate" style="max-width:90px;">Macro 3</span>
+    <div id="appShell" class="app-shell">
+        <!-- Top App Header -->
+        <header class="app-header">
+            <div class="header-inner">
+                <div class="brand-wrap">
+                    <div class="brand-logo" aria-hidden="true">
+                        <img src="./icon-192.png" alt="" width="38" height="38">
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;margin-top:2px;min-width:0;">
-                        <span id="brandSlogan" class="brand-sub" style="margin:0;font-size:11px;font-weight:700;color:var(--cocoa);white-space:nowrap;flex-shrink:0;">Track it for Mi</span>
-                        <button id="clientSwitcherBtn" type="button" class="client-chip" style="margin-top:0;padding:2px 8px;font-size:10.5px;max-width:110px;" onclick="openClientModal()" aria-label="Switch or add client">
-                            <span aria-hidden="true">👤</span>
-                            <span id="clientChipName" class="client-chip-name">Bé Mi</span>
-                            <span aria-hidden="true">▾</span>
+                    <div class="min-w-0 brand-meta">
+                        <div class="brand-title-row">
+                            <h1 class="brand-title">MiTrack</h1>
+                            <button id="clientSwitcherBtn" type="button" class="client-chip" onclick="openClientModal()" aria-label="Switch or add client">
+                                <span id="clientChipName" class="client-chip-name">Bé Mi</span>
+                                <svg class="ui-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                            </button>
+                        </div>
+                        <div class="brand-sub-row">
+                            <span id="brandSlogan" class="brand-sub">Track it for Mi</span>
+                            <span id="brandBadge" class="brand-badge truncate">Macro 3</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="header-actions">
+                    <button id="themeToggleBtn" type="button" onclick="toggleTheme()" class="btn-icon-soft" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
+                        <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                    </button>
+                    <button id="openSyncModalBtn" type="button" onclick="openSheetSyncModal()" class="btn-pill-soft" aria-label="Sync and Settings" title="Sync &amp; Settings">
+                        <span id="syncDot" class="sync-dot" aria-hidden="true"></span>
+                        <span id="headerSyncLabel">Local</span>
+                        <span id="pendingSyncBadge" class="hidden pending-sync-badge mono">0</span>
+                    </button>
+                    <button id="openAddExHeaderBtn" type="button" onclick="openAddExerciseModal(false)" class="btn-pill-primary" aria-label="Add exercise">
+                        <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                        <span>Add</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Scrollable App Viewport -->
+        <div id="appScroll" class="app-scroll">
+            <main class="app-main">
+
+                <!-- VIEW 1: TODAY'S WORKOUT -->
+                <section id="viewTrainee" class="view-workout stack-md" aria-label="Today's workout">
+                    <div class="card stack-sm workout-cycle-card">
+                        <div class="card-header-row">
+                            <span class="eyebrow">Current Cycle</span>
+                            <span id="sessionProgressBadge" class="mono progress-badge">0/4 done</span>
+                        </div>
+                        <div>
+                            <select id="weekSelector" onchange="handleWeekChange(this.value)" class="field-select" aria-label="Select training week"></select>
+                        </div>
+                        <div id="daySelectorRow" class="day-row no-scrollbar" role="group" aria-label="Training days"></div>
+                    </div>
+
+                    <div class="hero-banner workout-hero-card">
+                        <div class="hero-top">
+                            <div class="min-w-0 hero-copy">
+                                <p id="sessionDateLabel" class="hero-date mono">Mon, 07/12 • Block 1 • Week 2</p>
+                                <h2 id="sessionTitleLabel" class="hero-title">GLUTE - DEADLIFT</h2>
+                                <p id="sessionFocusLabel" class="hero-focus">Block 1 • Mechanical Tension</p>
+                            </div>
+                            <button id="shareWorkoutCardBtn" type="button" onclick="openShareCardModal('workout')" class="hero-icon-btn" aria-label="Share workout card" title="Share 2× editorial card">
+                                <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                            </button>
+                        </div>
+                        <div class="progress-track" aria-hidden="true">
+                            <div id="sessionProgressBar" class="progress-fill" data-pct="0" style="transform:scaleX(0);"></div>
+                        </div>
+                    </div>
+
+                    <div class="workout-right-col stack-sm">
+                        <div id="coachToolbar" class="coach-toolbar">
+                            <button id="openLibraryToolbarBtn" type="button" onclick="openAddExerciseModal(false, 'LIBRARY')" class="btn-soft toolbar-lib-btn">
+                                <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                                <span id="toolbarLibraryLabel">Browse Library (238)</span>
+                            </button>
+                            <button id="toggleEditModeBtn" type="button" onclick="toggleSessionEditMode()" class="btn-outline toolbar-edit-btn" aria-pressed="false">
+                                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                                <span>Edit / Remove</span>
+                            </button>
+                        </div>
+
+                        <div id="bulkEditBar" class="hidden bulk-edit-bar">
+                            <span id="bulkSelectedCount" class="bulk-count mono">Select to remove (0)</span>
+                            <div class="bulk-actions">
+                                <button type="button" onclick="toggleSelectAllForDelete()" class="btn-outline bulk-mini-btn">Select All</button>
+                                <button id="bulkDeleteConfirmBtn" type="button" onclick="handleBulkDeleteExercises()" class="btn-danger bulk-mini-btn">
+                                    <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                    <span>Delete Selected</span>
+                                </button>
+                                <button type="button" onclick="toggleSessionEditMode(false)" class="btn-pill-primary bulk-done-btn">Done</button>
+                            </div>
+                        </div>
+
+                        <div id="exerciseListContainer" class="stack-sm"></div>
+
+                        <button id="beMiAddExBtn" type="button" onclick="openAddExerciseModal(true)" class="btn-dashed-cta">
+                            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+                            <span id="traineeAddExLabel">Bé Mi — Add extra exercise / session note</span>
                         </button>
                     </div>
-                </div>
-            </div>
 
-            <div class="header-actions">
-                <button id="openSyncModalBtn" onclick="openSheetSyncModal()" class="btn-pill-soft" title="Sync &amp; Settings">
-                    <span id="syncDot" class="sync-dot"></span>
-                    <span id="headerSyncLabel">Local</span>
-                    <span id="pendingSyncBadge" class="hidden pending-sync-badge">0</span>
-                </button>
-                <button id="openAddExHeaderBtn" onclick="openAddExerciseModal(false)" class="btn-pill-primary">
-                    <span>+ Add</span>
-                </button>
-            </div>
+                    <div id="cardioCard" class="card cardio-card workout-cardio-card">
+                        <div class="cardio-main">
+                            <div class="cardio-icon" aria-hidden="true">
+                                <svg class="ui-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                            </div>
+                            <div class="min-w-0">
+                                <span class="eyebrow cardio-eyebrow">Cardio / Post-Workout Mobility</span>
+                                <p id="cardioTextLabel" class="truncate cardio-text">10-min post-workout stretching</p>
+                            </div>
+                        </div>
+                        <button id="cardioToggleBtn" type="button" onclick="toggleCardioDone()" class="btn-outline cardio-toggle-btn" aria-pressed="false">Complete</button>
+                    </div>
+
+                    <button id="completeAndSyncBtn" type="button" onclick="triggerSyncNow(true)" class="btn-complete-sync workout-sync-btn">
+                        <svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span id="completeAndSyncLabel">Complete Workout &amp; Sync</span>
+                    </button>
+                </section>
+
+                <!-- VIEW 2: WEEKLY PLANNER & VOLUME -->
+                <section id="viewPlanner" class="hidden view-planner stack-md" aria-label="Weekly planner and volume">
+                    <div class="card">
+                        <div class="card-header-row">
+                            <div class="min-w-0">
+                                <h2 class="section-h2">Weekly Training Volume</h2>
+                                <p class="section-sub">Completed vs. planned working sets against weekly targets</p>
+                            </div>
+                            <span id="plannerWeekBadge" class="planner-week-badge mono">Week 2</span>
+                        </div>
+                        <div id="volumeStatsGrid" class="volume-grid"></div>
+                        <div id="crossWeekVolumeChart"></div>
+                    </div>
+
+                    <div class="card stack-sm">
+                        <div class="card-header-row wrap-row">
+                            <h3 class="section-h2 section-h2-sm">Weekly Sessions</h3>
+                            <div class="planner-actions">
+                                <button id="plannerAddSatBtn" type="button" onclick="openSaturdayModal()" class="hidden btn-soft">+ Sat</button>
+                                <button id="cloneWeekBtn" type="button" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (+2.5kg)</button>
+                            </div>
+                        </div>
+                        <div id="plannerSessionOverview" class="stack-sm"></div>
+                    </div>
+                </section>
+
+                <!-- VIEW 3: 1RM & PERIODIZATION -->
+                <section id="viewStrength" class="hidden view-strength stack-md" aria-label="1RM and periodization">
+                    <div class="card strength-anchor-card">
+                        <div class="card-header-row">
+                            <div class="min-w-0">
+                                <h2 class="section-h2">Anchor 1RM &amp; Est. 1RM</h2>
+                                <p class="section-sub">Tap any lift card to update its target Anchor 1RM</p>
+                            </div>
+                            <span class="planner-week-badge mono">Auto 2.5kg</span>
+                        </div>
+                        <div id="anchor1RMGrid" class="anchor-grid"></div>
+                    </div>
+
+                    <div class="card strength-chart-card">
+                        <div class="card-header-row">
+                            <div class="min-w-0">
+                                <h3 class="section-h2 section-h2-sm">Est. 1RM Progression</h3>
+                                <p class="section-sub">Compiled from Target Load history &amp; logged working sets</p>
+                            </div>
+                        </div>
+                        <div id="chartLiftFilterRow" class="lift-filter-row" role="group" aria-label="Filter lift progression"></div>
+                        <div id="e1rmChartContainer" class="chart-wrap"></div>
+                    </div>
+
+                    <div class="card strength-calc-card">
+                        <h3 class="section-h2 section-h2-sm">Target Load Calculator (RPE Matrix)</h3>
+                        <div class="calc-grid">
+                            <div>
+                                <label for="calcLiftSelect" class="calc-label">Main Lift</label>
+                                <select id="calcLiftSelect" onchange="recalculateTargetLoad()" class="field-select calc-select">
+                                    <option value="DEADLIFT">Deadlift</option>
+                                    <option value="HIP THRUST">Hip Thrust</option>
+                                    <option value="SQUAT">Squat</option>
+                                    <option value="BENCH PRESS">Bench Press</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="calcRpeSelect" class="calc-label">Target RPE</label>
+                                <select id="calcRpeSelect" onchange="recalculateTargetLoad()" class="field-select mono calc-select">
+                                    <option value="10">10.0</option>
+                                    <option value="9.5">9.5</option>
+                                    <option value="9">9.0</option>
+                                    <option value="8.5">8.5</option>
+                                    <option value="8" selected>8.0</option>
+                                    <option value="7.5">7.5</option>
+                                    <option value="7">7.0</option>
+                                    <option value="6.5">6.5</option>
+                                    <option value="6">6.0</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="calcRepSelect" class="calc-label">Target Reps</label>
+                                <select id="calcRepSelect" onchange="recalculateTargetLoad()" class="field-select mono calc-select">
+                                    <option value="1">1 rep</option>
+                                    <option value="2">2 reps</option>
+                                    <option value="3" selected>3 reps</option>
+                                    <option value="4">4 reps</option>
+                                    <option value="5">5 reps</option>
+                                    <option value="6">6 reps</option>
+                                    <option value="8">8 reps</option>
+                                    <option value="10">10 reps</option>
+                                    <option value="12">12 reps</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="calc-result-box">
+                            <div class="min-w-0">
+                                <p class="calc-result-kicker">Suggested Working Load (rounded to 2.5kg)</p>
+                                <p id="calcFormulaDetail" class="mono calc-formula">Anchor 88kg × 85% = 74.8kg</p>
+                            </div>
+                            <span id="calcOutputLoad" class="mono calc-output">75.0 kg</span>
+                        </div>
+                    </div>
+
+                    <div class="card stack-sm strength-roadmap-card">
+                        <h3 class="section-h2 section-h2-sm">12-Week Periodization Roadmap (3 Mesocycles)</h3>
+                        <div id="mesoRoadmapList" class="stack-sm"></div>
+                    </div>
+                </section>
+
+                <!-- VIEW 4: NUTRITION (Module 4 + 5) -->
+                <section id="viewNutrition" class="hidden stack-md" aria-label="Daily nutrition"></section>
+            </main>
         </div>
-    </header>
 
-    <!-- Main Content Container -->
-    <main class="app-main">
-
-        <!-- VIEW 1: TODAY'S WORKOUT -->
-        <section id="viewTrainee" class="stack-md">
-            <div class="card stack-sm" style="overflow:hidden;">
-                <div class="card-header-row">
-                    <span class="eyebrow">Current Cycle</span>
-                    <span id="sessionProgressBadge" class="mono" style="font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;background:var(--beige);color:var(--mocha);">0/4 done</span>
-                </div>
-                <div>
-                    <select id="weekSelector" onchange="handleWeekChange(this.value)" class="field-select" aria-label="Select training week"></select>
-                </div>
-                <div id="daySelectorRow" class="day-row no-scrollbar"></div>
-            </div>
-
-            <div class="hero-banner">
-                <div class="hero-top">
-                    <div class="min-w-0" style="flex:1;">
-                        <p id="sessionDateLabel" class="hero-date">Mon, 07/12 • Block 1 • Week 2</p>
-                        <h2 id="sessionTitleLabel" class="hero-title">GLUTE - DEADLIFT</h2>
-                        <p id="sessionFocusLabel" class="hero-focus">Block 1 • Mechanical Tension</p>
-                    </div>
-                </div>
-                <div class="progress-track">
-                    <div id="sessionProgressBar" class="progress-fill" style="width:0%;"></div>
-                </div>
-            </div>
-
-            <div id="coachToolbar" class="coach-toolbar">
-                <button id="openLibraryToolbarBtn" type="button" onclick="openAddExerciseModal(false, 'LIBRARY')" class="btn-soft" style="flex:1;justify-content:center;">
-                    <span>📚</span>
-                    <span id="toolbarLibraryLabel">Browse Library (238)</span>
+        <!-- Pinned Bottom Navigation Dock (iOS Safari Safe Flex Child) -->
+        <div class="bottom-nav-dock">
+            <nav class="bottom-nav" aria-label="Primary navigation">
+                <button id="navBtnTRAINEE" type="button" onclick="switchTab('TRAINEE')" class="nav-btn active" aria-current="page">
+                    <svg class="ui-icon nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5v11"/><path d="M17.5 6.5v11"/><path d="M3.5 9v6"/><path d="M20.5 9v6"/><path d="M6.5 12h11"/></svg>
+                    <span>Workout</span>
                 </button>
-                <button id="toggleEditModeBtn" type="button" onclick="toggleSessionEditMode()" class="btn-outline" style="flex-shrink:0;">
-                    <span>✏️ Edit / Remove</span>
+                <button id="navBtnPLANNER" type="button" onclick="switchTab('PLANNER')" class="nav-btn">
+                    <svg class="ui-icon nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
+                    <span>Planner</span>
                 </button>
-            </div>
-            <div id="bulkEditBar" class="hidden bulk-edit-bar">
-                <span id="bulkSelectedCount" style="font-size:12px;font-weight:800;color:var(--mocha);">Select to remove (0)</span>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <button type="button" onclick="toggleSelectAllForDelete()" class="btn-outline" style="padding:5px 9px;font-size:11px;">Select All</button>
-                    <button id="bulkDeleteConfirmBtn" type="button" onclick="handleBulkDeleteExercises()" class="btn-danger" style="padding:5px 10px;font-size:11px;">🗑 Delete Selected</button>
-                    <button type="button" onclick="toggleSessionEditMode(false)" class="btn-pill-primary" style="padding:5px 11px;font-size:11px;">Done</button>
-                </div>
-            </div>
-
-            <div id="exerciseListContainer" class="stack-sm"></div>
-
-            <div id="cardioCard" class="card cardio-card">
-                <div style="display:flex;align-items:center;gap:11px;min-width:0;flex:1;">
-                    <div class="cardio-icon">🚶‍♀️</div>
-                    <div class="min-w-0">
-                        <span class="eyebrow" style="color:var(--tan);font-size:10px;">Cardio / Post-Workout Mobility</span>
-                        <p id="cardioTextLabel" class="truncate" style="margin:2px 0 0;font-size:13px;font-weight:700;color:var(--mocha);">10-min post-workout stretching</p>
-                    </div>
-                </div>
-                <button id="cardioToggleBtn" onclick="toggleCardioDone()" class="btn-outline" style="flex-shrink:0;">Complete</button>
-            </div>
-
-            <button id="beMiAddExBtn" onclick="openAddExerciseModal(true)" class="btn-dashed-cta">
-                <span>✨</span>
-                <span id="traineeAddExLabel">Bé Mi — Add extra exercise / session note</span>
-            </button>
-
-            <button id="completeAndSyncBtn" type="button" onclick="triggerSyncNow(true)" class="btn-complete-sync">
-                <span>✓</span>
-                <span id="completeAndSyncLabel">Complete Workout &amp; Sync</span>
-            </button>
-        </section>
-
-        <!-- VIEW 2: WEEKLY PLANNER & VOLUME -->
-        <section id="viewPlanner" class="hidden stack-md">
-            <div class="card">
-                <div class="card-header-row">
-                    <div>
-                        <h2 class="section-h2">Weekly Training Volume</h2>
-                        <p class="section-sub">Completed vs. planned working sets against weekly targets</p>
-                    </div>
-                    <span id="plannerWeekBadge" style="font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--beige);color:var(--mocha);flex-shrink:0;">Week 2</span>
-                </div>
-                <div id="volumeStatsGrid" class="volume-grid"></div>
-                <div id="crossWeekVolumeChart"></div>
-            </div>
-
-            <div class="card stack-sm">
-                <div class="card-header-row" style="flex-wrap:wrap;gap:8px;">
-                    <h3 class="section-h2" style="font-size:15px;">Weekly Sessions</h3>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button id="plannerAddSatBtn" onclick="openSaturdayModal()" class="hidden btn-soft">+ Sat</button>
-                        <button id="cloneWeekBtn" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (+2.5kg)</button>
-                    </div>
-                </div>
-                <div id="plannerSessionOverview" class="stack-sm"></div>
-            </div>
-        </section>
-
-        <!-- VIEW 3: 1RM & PERIODIZATION -->
-        <section id="viewStrength" class="hidden stack-md">
-            <div class="card">
-                <div class="card-header-row">
-                    <div>
-                        <h2 class="section-h2">Anchor 1RM &amp; Est. 1RM</h2>
-                        <p class="section-sub">Tap any lift card to update its target Anchor 1RM</p>
-                    </div>
-                    <span class="mono" style="font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;background:var(--beige);color:var(--mocha);">Auto 2.5kg</span>
-                </div>
-                <div id="anchor1RMGrid" class="anchor-grid"></div>
-            </div>
-
-            <div class="card">
-                <div class="card-header-row">
-                    <div>
-                        <h3 class="section-h2" style="font-size:15px;">Est. 1RM Progression</h3>
-                        <p class="section-sub">Compiled from Target Load history &amp; logged working sets</p>
-                    </div>
-                </div>
-                <div id="chartLiftFilterRow" class="lift-filter-row"></div>
-                <div id="e1rmChartContainer" style="margin-top:12px;"></div>
-            </div>
-
-            <div class="card">
-                <h3 class="section-h2" style="font-size:15px;">Target Load Calculator (RPE Matrix)</h3>
-                <div class="calc-grid">
-                    <div>
-                        <label for="calcLiftSelect" style="display:block;font-size:11px;font-weight:700;color:var(--cocoa);margin-bottom:4px;">Main Lift</label>
-                        <select id="calcLiftSelect" onchange="recalculateTargetLoad()" class="field-select" style="padding:8px 28px 8px 10px;font-size:16px;">
-                            <option value="DEADLIFT">Deadlift</option>
-                            <option value="HIP THRUST">Hip Thrust</option>
-                            <option value="SQUAT">Squat</option>
-                            <option value="BENCH PRESS">Bench Press</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="calcRpeSelect" style="display:block;font-size:11px;font-weight:700;color:var(--cocoa);margin-bottom:4px;">Target RPE</label>
-                        <select id="calcRpeSelect" onchange="recalculateTargetLoad()" class="field-select mono" style="padding:8px 26px 8px 10px;font-size:16px;">
-                            <option value="10">10.0</option>
-                            <option value="9.5">9.5</option>
-                            <option value="9">9.0</option>
-                            <option value="8.5">8.5</option>
-                            <option value="8" selected>8.0</option>
-                            <option value="7.5">7.5</option>
-                            <option value="7">7.0</option>
-                            <option value="6.5">6.5</option>
-                            <option value="6">6.0</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label for="calcRepSelect" style="display:block;font-size:11px;font-weight:700;color:var(--cocoa);margin-bottom:4px;">Target Reps</label>
-                        <select id="calcRepSelect" onchange="recalculateTargetLoad()" class="field-select mono" style="padding:8px 26px 8px 10px;font-size:16px;">
-                            <option value="1">1 rep</option>
-                            <option value="2">2 reps</option>
-                            <option value="3" selected>3 reps</option>
-                            <option value="4">4 reps</option>
-                            <option value="5">5 reps</option>
-                            <option value="6">6 reps</option>
-                            <option value="8">8 reps</option>
-                            <option value="10">10 reps</option>
-                            <option value="12">12 reps</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="calc-result-box">
-                    <div>
-                        <p style="margin:0;font-size:11px;color:var(--beige);">Suggested Working Load (rounded to 2.5kg)</p>
-                        <p id="calcFormulaDetail" class="mono" style="margin:3px 0 0;font-size:12px;color:var(--honey);">Anchor 88kg × 85% = 74.8kg</p>
-                    </div>
-                    <span id="calcOutputLoad" class="mono" style="font-size:22px;font-weight:800;color:var(--white);flex-shrink:0;">75.0 kg</span>
-                </div>
-            </div>
-
-            <div class="card stack-sm">
-                <h3 class="section-h2" style="font-size:15px;">12-Week Periodization Roadmap (3 Mesocycles)</h3>
-                <div id="mesoRoadmapList" class="stack-sm"></div>
-            </div>
-        </section>
-
-        <!-- VIEW 4: NUTRITION (Module 4 + 5) -->
-        <section id="viewNutrition" class="hidden stack-md"></section>
-    </main>
-
-    <!-- Bottom Glass Navigation Bar -->
-    <nav class="bottom-nav" aria-label="Primary navigation">
-        <button id="navBtnTRAINEE" onclick="switchTab('TRAINEE')" class="nav-btn active">
-            <span>🏋️‍♀️</span>
-            <span>Workout</span>
-        </button>
-        <button id="navBtnPLANNER" onclick="switchTab('PLANNER')" class="nav-btn">
-            <span>📅</span>
-            <span>Planner</span>
-        </button>
-        <button id="navBtnSTRENGTH" onclick="switchTab('STRENGTH')" class="nav-btn">
-            <span>📈</span>
-            <span>1RM &amp; Plan</span>
-        </button>
-        <button id="navBtnNUTRITION" onclick="switchTab('NUTRITION')" class="nav-btn">
-            <span>🥗</span>
-            <span>Nutrition</span>
-        </button>
-    </nav>
+                <button id="navBtnSTRENGTH" type="button" onclick="switchTab('STRENGTH')" class="nav-btn">
+                    <svg class="ui-icon nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+                    <span>1RM &amp; Plan</span>
+                </button>
+                <button id="navBtnNUTRITION" type="button" onclick="switchTab('NUTRITION')" class="nav-btn">
+                    <svg class="ui-icon nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.66 1.34 3 3 3h0c1.66 0 3-1.34 3-3V2"/><path d="M6 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+                    <span>Nutrition</span>
+                </button>
+            </nav>
+        </div>
+    </div>
 
     <!-- MODAL 1: SET LOGGER -->
-    <div id="setLoggerModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeSetLoggerModal()">
-        <div class="modal-sheet stack-md">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+    <div id="setLoggerModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="loggerExerciseName" aria-hidden="true" onclick="if(event.target===this) closeSetLoggerModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
+            <div class="modal-head-row">
                 <div class="min-w-0">
                     <div class="tag-row">
                         <span id="loggerTargetBadge" class="tag">GLUTE</span>
                         <span id="loggerPlusBadge" class="hidden tag tag-dark">PLUS SET (+)</span>
+                        <span id="loggerLiveE1rm" class="hidden tag tag-mob mono">Est. 1RM: —</span>
                     </div>
-                    <h3 id="loggerExerciseName" style="margin:6px 0 0;font-size:18px;font-weight:800;color:var(--mocha);word-break:break-word;">HIP THRUST</h3>
-                    <p id="loggerPrescribedMeta" class="mono" style="margin:3px 0 0;font-size:12px;color:var(--cocoa);">Target: 3×10+ @ 110 kg</p>
+                    <h3 id="loggerExerciseName" class="modal-title-lg">HIP THRUST</h3>
+                    <p id="loggerPrescribedMeta" class="mono modal-meta-sub">Target: 3×10+ @ 110 kg</p>
                 </div>
-                <button onclick="closeSetLoggerModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeSetLoggerModal()" class="modal-close" aria-label="Close set logger">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
-            <div id="loggerCoachNoteBox" class="hidden ex-note-box" style="margin-top:0;">
-                <span style="font-weight:800;color:var(--mocha);">💬 Coach Note:</span> <span id="loggerCoachNoteText"></span>
+            <div id="loggerCoachNoteBox" class="hidden ex-note-box ex-note-flush">
+                <span class="note-strong">Coach Note:</span> <span id="loggerCoachNoteText"></span>
             </div>
 
             <details id="loggerCueDetails" class="hidden logger-cue-details">
-                <summary>💡 Technique Cues &amp; Biomechanics (<span id="loggerCueCode" class="mono"></span>)</summary>
-                <div id="loggerCueBody" style="margin-top:6px;"></div>
+                <summary>Technique Cues &amp; Biomechanics (<span id="loggerCueCode" class="mono"></span>)</summary>
+                <div id="loggerCueBody" class="cue-body"></div>
             </details>
 
             <div class="step-mode-bar">
                 <span>Load increment:</span>
-                <div style="display:flex;gap:5px;">
-                    <button id="stepOpt2_5" onclick="setLoggerLoadStep(2.5)" class="step-chip active">±2.5kg</button>
-                    <button id="stepOpt1_0" onclick="setLoggerLoadStep(1)" class="step-chip">±1kg</button>
-                    <button id="stepOpt0_5" onclick="setLoggerLoadStep(0.5)" class="step-chip">±0.5kg</button>
+                <div class="step-chip-group" role="group" aria-label="Load increment step">
+                    <button id="stepOpt2_5" type="button" onclick="setLoggerLoadStep(2.5)" class="step-chip active" aria-pressed="true">±2.5kg</button>
+                    <button id="stepOpt1_0" type="button" onclick="setLoggerLoadStep(1)" class="step-chip" aria-pressed="false">±1kg</button>
+                    <button id="stepOpt0_5" type="button" onclick="setLoggerLoadStep(0.5)" class="step-chip" aria-pressed="false">±0.5kg</button>
                 </div>
             </div>
 
             <div id="loggerSetRows" class="stack-sm"></div>
 
-            <div style="display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;">
-                <div style="display:flex;gap:6px;">
-                    <button onclick="addExtraSetToLogger()" class="btn-soft">+ Add Set</button>
-                    <button id="removeSetBtn" onclick="removeLastSetFromLogger()" class="btn-outline">- Remove Set</button>
-                </div>
+            <div class="logger-set-actions">
+                <button type="button" onclick="addExtraSetToLogger()" class="btn-soft">+ Add Set</button>
+                <button id="removeSetBtn" type="button" onclick="removeLastSetFromLogger()" class="btn-outline">- Remove Set</button>
             </div>
 
             <div>
-                <label id="loggerTraineeNoteLabel" for="loggerTraineeNote" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:5px;">Session Note</label>
-                <input id="loggerTraineeNote" type="text" placeholder="e.g., Felt strong today, hit 12 reps on top set..." class="field-input">
+                <label id="loggerTraineeNoteLabel" for="loggerTraineeNote" class="form-label">Session Note</label>
+                <input id="loggerTraineeNote" type="text" placeholder="e.g., Felt strong today, hit 12 reps on top set…" class="field-input">
             </div>
 
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <button onclick="handleDeleteExerciseClick()" id="deleteExerciseBtn" class="btn-danger">Delete</button>
-                <button type="button" onclick="startSwapFromLogger()" class="btn-outline" style="padding:12px 11px;">🔄 Swap</button>
-                <button onclick="saveExerciseLogs()" class="btn-full-primary" style="flex:1;min-width:140px;">Save Log</button>
+            <div class="modal-footer-actions">
+                <button type="button" onclick="handleDeleteExerciseClick()" id="deleteExerciseBtn" class="btn-danger">Delete</button>
+                <button type="button" onclick="startSwapFromLogger()" class="btn-outline footer-swap-btn">
+                    <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                    <span>Swap</span>
+                </button>
+                <button type="button" onclick="saveExerciseLogs()" class="btn-full-primary footer-save-btn">Save Log</button>
             </div>
         </div>
     </div>
 
     <!-- MODAL 2: ADD / SWAP / PICK FROM LIBRARY V3 -->
-    <div id="addExerciseModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeAddExerciseModal()">
-        <div class="modal-sheet stack-md">
+    <div id="addExerciseModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addModalTitle" aria-hidden="true" onclick="if(event.target===this) closeAddExerciseModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
             <div class="card-header-row">
-                <div>
-                    <h3 id="addModalTitle" class="section-h2" style="font-size:16px;">Add Exercise to Session</h3>
+                <div class="min-w-0">
+                    <h3 id="addModalTitle" class="section-h2 section-h2-md">Add Exercise to Session</h3>
                     <p id="addModalSubtitle" class="section-sub">Pick from 238 Movement Science exercises or add custom</p>
                 </div>
-                <button onclick="closeAddExerciseModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeAddExerciseModal()" class="modal-close" aria-label="Close exercise library">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
-            <div class="seg-tabs" role="tablist">
-                <button id="addTabLibraryBtn" type="button" onclick="switchAddModalTab('LIBRARY')" class="seg-tab active">📚 Library (238)</button>
-                <button id="addTabManualBtn" type="button" onclick="switchAddModalTab('MANUAL')" class="seg-tab">✍️ Custom</button>
+            <div class="seg-tabs" role="tablist" aria-label="Add exercise mode">
+                <button id="addTabLibraryBtn" type="button" role="tab" aria-selected="true" aria-controls="addPaneLibrary" onclick="switchAddModalTab('LIBRARY')" class="seg-tab active">Library (238)</button>
+                <button id="addTabManualBtn" type="button" role="tab" aria-selected="false" aria-controls="addPaneManual" onclick="switchAddModalTab('MANUAL')" class="seg-tab">Custom</button>
             </div>
 
-            <div id="addPaneLibrary" class="stack-sm">
-                <div>
-                    <input id="libSearchInput" type="search" oninput="handleLibrarySearchInput(this.value)" placeholder="Search exercise, EX/MOB/CON/PLY code, muscle, audience..." class="field-input" autocomplete="off">
+            <div id="addPaneLibrary" class="stack-sm" role="tabpanel" aria-labelledby="addTabLibraryBtn">
+                <div class="search-field-wrap">
+                    <svg class="ui-icon search-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+                    <input id="libSearchInput" type="search" oninput="handleLibrarySearchInput(this.value)" placeholder="Search exercise, EX/MOB/CON/PLY code, muscle…" class="field-input search-field-input" autocomplete="off">
                 </div>
 
-                <div class="lib-filter-row no-scrollbar">
-                    <button id="libTypeALL" type="button" onclick="setLibTypeFilter('ALL')" class="lib-chip active">All</button>
-                    <button id="libTypeRESISTANCE" type="button" onclick="setLibTypeFilter('RESISTANCE')" class="lib-chip">Resistance (133)</button>
-                    <button id="libTypeMOBILITY" type="button" onclick="setLibTypeFilter('MOBILITY')" class="lib-chip">Mobility (56)</button>
-                    <button id="libTypeCONDITIONING" type="button" onclick="setLibTypeFilter('CONDITIONING')" class="lib-chip">Conditioning (29)</button>
-                    <button id="libTypePLYO" type="button" onclick="setLibTypeFilter('PLYO')" class="lib-chip">Plyo (20)</button>
-                    <button id="libTypeCUSTOM" type="button" onclick="setLibTypeFilter('CUSTOM')" class="lib-chip">Saved</button>
+                <div class="lib-filter-row no-scrollbar" role="group" aria-label="Filter exercise type">
+                    <button id="libTypeALL" type="button" onclick="setLibTypeFilter('ALL')" class="lib-chip active" aria-pressed="true">All</button>
+                    <button id="libTypeRESISTANCE" type="button" onclick="setLibTypeFilter('RESISTANCE')" class="lib-chip" aria-pressed="false">Resistance (133)</button>
+                    <button id="libTypeMOBILITY" type="button" onclick="setLibTypeFilter('MOBILITY')" class="lib-chip" aria-pressed="false">Mobility (56)</button>
+                    <button id="libTypeCONDITIONING" type="button" onclick="setLibTypeFilter('CONDITIONING')" class="lib-chip" aria-pressed="false">Conditioning (29)</button>
+                    <button id="libTypePLYO" type="button" onclick="setLibTypeFilter('PLYO')" class="lib-chip" aria-pressed="false">Plyo (20)</button>
+                    <button id="libTypeCUSTOM" type="button" onclick="setLibTypeFilter('CUSTOM')" class="lib-chip" aria-pressed="false">Saved</button>
                 </div>
 
-                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                <div class="grid-2">
                     <select id="libGroupFilter" onchange="renderLibraryPicker()" class="field-select" aria-label="Filter by movement group">
                         <option value="ALL">All Groups</option>
                         <option value="LOWER_PUSH">Lower Push (Quads)</option>
@@ -364,25 +405,25 @@
                         <option value="PHASE_1">Phase 1: Foundation</option>
                         <option value="PHASE_2">Phase 2: Development</option>
                         <option value="PHASE_3">Phase 3: Performance</option>
-                        <option value="PRESET:office">🎯 Office Posture (UCS &amp; LCS)</option>
-                        <option value="PRESET:postpartum">🎯 Postpartum Recovery</option>
-                        <option value="PRESET:women40">🎯 Women 40+ &amp; Bone Health</option>
-                        <option value="PRESET:rehab">🎯 Injury Rehab &amp; Return</option>
-                        <option value="PRESET:runner">🎯 Runners &amp; Flat Feet</option>
+                        <option value="PRESET:office">Office Posture (UCS &amp; LCS)</option>
+                        <option value="PRESET:postpartum">Postpartum Recovery</option>
+                        <option value="PRESET:women40">Women 40+ &amp; Bone Health</option>
+                        <option value="PRESET:rehab">Injury Rehab &amp; Return</option>
+                        <option value="PRESET:runner">Runners &amp; Flat Feet</option>
                     </select>
                 </div>
 
-                <div class="card-header-row" style="font-size:11px;color:var(--cocoa);font-weight:700;">
-                    <span id="libResultCount">Showing 238 exercises</span>
-                    <button id="libClearSelBtn" type="button" onclick="clearLibSelection()" class="hidden" style="background:none;border:none;color:var(--danger);font-size:11px;font-weight:800;cursor:pointer;padding:0;">Clear selection</button>
+                <div class="card-header-row lib-count-row">
+                    <span id="libResultCount" class="mono">Showing 238 exercises</span>
+                    <button id="libClearSelBtn" type="button" onclick="clearLibSelection()" class="hidden lib-clear-btn">Clear selection</button>
                 </div>
 
                 <div id="libPickerList" class="lib-list stack-sm"></div>
 
                 <div id="libPickerFooter" class="lib-sticky-footer">
-                    <div style="display:flex;align-items:center;gap:8px;">
-                        <span style="font-size:11px;font-weight:800;color:var(--mocha);flex-shrink:0;">Set / Rep preset:</span>
-                        <select id="libBatchPreset" class="field-select" style="flex:1;padding:8px 30px 8px 10px;">
+                    <div class="lib-preset-row">
+                        <span class="lib-preset-lbl">Set / Rep preset:</span>
+                        <select id="libBatchPreset" class="field-select lib-preset-select" aria-label="Set and rep preset">
                             <option value="AUTO">Auto (by exercise)</option>
                             <option value="3x10">3×10</option>
                             <option value="3x8">3×8+</option>
@@ -390,20 +431,20 @@
                             <option value="2x10_MOB">2×10 Mobility / Warm-up</option>
                         </select>
                     </div>
-                    <button id="libConfirmAddBtn" type="button" onclick="confirmAddSelectedFromLibrary()" class="btn-full-primary" disabled style="opacity:0.5;">Select exercises above</button>
+                    <button id="libConfirmAddBtn" type="button" onclick="confirmAddSelectedFromLibrary()" class="btn-full-primary" disabled>Select exercises above</button>
                 </div>
             </div>
 
-            <div id="addPaneManual" class="hidden stack-sm">
+            <div id="addPaneManual" class="hidden stack-sm" role="tabpanel" aria-labelledby="addTabManualBtn">
                 <div>
-                    <label for="newExName" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Exercise Name</label>
-                    <input id="newExName" list="exerciseLibraryList" oninput="autofillFromLibrary(this.value)" type="text" placeholder="Type name (e.g., HIP THRUST, GOBLET SQUAT...)" class="field-input" style="text-transform:uppercase;">
+                    <label for="newExName" class="form-label">Exercise Name</label>
+                    <input id="newExName" list="exerciseLibraryList" oninput="autofillFromLibrary(this.value)" type="text" placeholder="e.g., HIP THRUST, GOBLET SQUAT…" class="field-input upper-input">
                     <datalist id="exerciseLibraryList"></datalist>
                 </div>
 
-                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
+                <div class="grid-2">
                     <div>
-                        <label for="newExTarget" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Primary Muscle</label>
+                        <label for="newExTarget" class="form-label">Primary Muscle</label>
                         <select id="newExTarget" class="field-select">
                             <option value="GLUTE">GLUTE</option>
                             <option value="UPPER GLUTE">UPPER GLUTE</option>
@@ -423,7 +464,7 @@
                         </select>
                     </div>
                     <div>
-                        <label for="newExUnit" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Load Unit</label>
+                        <label for="newExUnit" class="form-label">Load Unit</label>
                         <select id="newExUnit" class="field-select">
                             <option value="kg">Weight (kg)</option>
                             <option value="BW">Bodyweight (BW)</option>
@@ -431,67 +472,81 @@
                     </div>
                 </div>
 
-                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">
+                <div class="grid-3">
                     <div>
-                        <label for="newExSets" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Sets</label>
+                        <label for="newExSets" class="form-label">Sets</label>
                         <input id="newExSets" type="number" inputmode="numeric" value="3" min="1" max="12" class="field-input mono">
                     </div>
                     <div>
-                        <label for="newExReps" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Reps</label>
+                        <label for="newExReps" class="form-label">Reps</label>
                         <input id="newExReps" type="number" inputmode="numeric" value="10" min="1" max="50" class="field-input mono">
                     </div>
                     <div>
-                        <label for="newExLoad" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Load (kg)</label>
+                        <label for="newExLoad" class="form-label">Load (kg)</label>
                         <input id="newExLoad" type="text" inputmode="decimal" value="20" class="field-input mono">
                     </div>
                 </div>
 
-                <label style="display:flex;align-items:center;justify-content:space-between;background:rgba(230,220,204,0.75);padding:10px 12px;border-radius:14px;border:1px solid var(--honey);cursor:pointer;">
+                <label class="check-card check-card-soft">
                     <div>
-                        <span style="display:block;font-size:12px;font-weight:800;color:var(--mocha);">Enable Plus Set (+)</span>
-                        <span style="font-size:11px;color:var(--cocoa);">Final set pushed cleanly near technical failure</span>
+                        <span class="check-card-title">Enable Plus Set (+)</span>
+                        <span class="check-card-sub">Final set pushed cleanly near technical failure</span>
                     </div>
-                    <input id="newExPlusSet" type="checkbox" checked style="width:20px;height:20px;accent-color:var(--mocha);">
+                    <input id="newExPlusSet" type="checkbox" checked class="check-input">
                 </label>
 
-                <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:var(--sage-bg);border:1px solid rgba(46,107,78,0.22);cursor:pointer;font-size:12px;font-weight:700;color:var(--sage);">
-                    <input id="newExIsMobility" type="checkbox" style="width:18px;height:18px;accent-color:var(--sage);">
+                <label class="check-row check-row-sage">
+                    <input id="newExIsMobility" type="checkbox" class="check-input check-sage">
                     <span>Mobility / Warm-up (excluded from Hypertrophy Volume)</span>
                 </label>
 
-                <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:var(--ivory);border:1px solid var(--honey);cursor:pointer;font-size:12px;font-weight:700;color:var(--mocha);">
-                    <input id="newExSaveToLib" type="checkbox" style="width:18px;height:18px;accent-color:var(--mocha);">
+                <label class="check-row check-row-surface">
+                    <input id="newExSaveToLib" type="checkbox" class="check-input">
                     <span>Save exercise to Library (synced across devices)</span>
                 </label>
 
                 <div>
-                    <label for="newExNote" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:4px;">Note / Reason for Adding</label>
-                    <input id="newExNote" type="text" placeholder="e.g., Extra upper glute finisher..." class="field-input">
+                    <label for="newExNote" class="form-label">Note / Reason for Adding</label>
+                    <input id="newExNote" type="text" placeholder="e.g., Extra upper glute finisher…" class="field-input">
                 </div>
 
-                <button id="manualConfirmBtn" onclick="confirmAddExercise()" class="btn-full-primary">Add to Today's Session</button>
+                <button id="manualConfirmBtn" type="button" onclick="confirmAddExercise()" class="btn-full-primary">Add to Today's Session</button>
             </div>
         </div>
     </div>
 
-    <!-- MODAL 3: SYNC & SETTINGS (SUPABASE PRIMARY + COPY/PASTE + OPTIONAL SHEETS BRIDGE + BACKUP) -->
-    <div id="sheetSyncModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeSheetSyncModal()">
-        <div class="modal-sheet stack-md">
+    <!-- MODAL 3: SYNC & SETTINGS -->
+    <div id="sheetSyncModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle" aria-hidden="true" onclick="if(event.target===this) closeSheetSyncModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
             <div class="card-header-row">
-                <div>
-                    <h3 class="section-h2" style="font-size:16px;">Sync &amp; Settings</h3>
-                    <p id="syncModalClientText" class="section-sub" style="font-weight:800;color:var(--tan);">Active Profile: Bé Mi</p>
+                <div class="min-w-0">
+                    <h3 id="syncModalTitle" class="section-h2 section-h2-md">Sync &amp; Settings</h3>
+                    <p id="syncModalClientText" class="section-sub sync-profile-sub">Active Profile: Bé Mi</p>
                 </div>
-                <button onclick="closeSheetSyncModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeSheetSyncModal()" class="modal-close" aria-label="Close sync and settings">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
-            <!-- Card 1: Supabase Cloud Sync (Primary) -->
+            <!-- Appearance -->
+            <div class="settings-card settings-appearance-row">
+                <div>
+                    <span class="settings-card-title">Appearance</span>
+                    <p class="section-sub">Pantone Warm Neutrals palette</p>
+                </div>
+                <div class="theme-seg" role="group" aria-label="Color theme">
+                    <button id="themeSegLight" type="button" onclick="toggleTheme('light')" class="step-chip active" aria-pressed="true">Light</button>
+                    <button id="themeSegDark" type="button" onclick="toggleTheme('dark')" class="step-chip" aria-pressed="false">Dark</button>
+                </div>
+            </div>
+
+            <!-- Card 1: Supabase Cloud Sync -->
             <div class="settings-card stack-sm">
-                <div class="card-header-row" style="flex-wrap:wrap;gap:6px;">
-                    <span style="font-size:12.5px;font-weight:800;color:var(--mocha);">Supabase Cloud Sync (Primary)</span>
+                <div class="card-header-row wrap-row">
+                    <span class="settings-card-title">Supabase Cloud Sync (Primary)</span>
                     <span id="supabaseStatusBadge" class="settings-status-pill is-amber">Offline Local Mode</span>
                 </div>
-                <p id="lastSyncStatusText" class="section-sub" style="margin:0;">Working locally — paste Supabase config anytime to sync both devices</p>
+                <p id="lastSyncStatusText" class="section-sub no-margin">Working locally — paste Supabase config anytime to sync both devices</p>
 
                 <div>
                     <label for="supaUrlInput" class="form-label">Supabase Project URL</label>
@@ -499,43 +554,49 @@
                 </div>
                 <div>
                     <label for="supaAnonKeyInput" class="form-label">Anon Public Key</label>
-                    <input id="supaAnonKeyInput" type="text" class="field-input mono" placeholder="eyJhbGciOi..." autocomplete="off">
+                    <input id="supaAnonKeyInput" type="text" class="field-input mono" placeholder="eyJhbGciOi…" autocomplete="off">
                 </div>
                 <div>
                     <label for="supaTokenInput" class="form-label">App Access Token (x-mitrack-token)</label>
                     <input id="supaTokenInput" type="password" class="field-input mono" placeholder="Shared secret token" autocomplete="off">
                 </div>
 
-                <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--mocha);cursor:pointer;">
-                    <input id="supaAutoSyncCheckbox" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--mocha);">
+                <label class="check-inline">
+                    <input id="supaAutoSyncCheckbox" type="checkbox" checked class="check-input">
                     <span>Auto-sync changes in background</span>
                 </label>
 
                 <div class="settings-btn-row">
                     <button type="button" onclick="saveAndTestSupabaseConfig()" class="settings-action-btn primary">Save &amp; Test</button>
                     <button type="button" onclick="triggerSyncNow(true)" class="settings-action-btn secondary">Sync Now</button>
-                    <button type="button" onclick="copySupabaseConfig()" class="settings-action-btn outline">📋 Copy Config</button>
-                    <button type="button" onclick="openPasteSupabaseConfig()" class="settings-action-btn outline">📥 Paste &amp; Connect</button>
+                    <button type="button" onclick="copySupabaseConfig()" class="settings-action-btn outline">
+                        <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span>Copy Config</span>
+                    </button>
+                    <button type="button" onclick="openPasteSupabaseConfig()" class="settings-action-btn outline">
+                        <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                        <span>Paste &amp; Connect</span>
+                    </button>
                 </div>
 
                 <div id="pasteConfigBox" class="hidden paste-config-box stack-sm">
-                    <label for="pasteConfigInput" class="form-label" style="margin:0;">Config String (MITRACKCFG1:... or JSON)</label>
-                    <textarea id="pasteConfigInput" class="paste-config-input" placeholder="Paste MITRACKCFG1:... here"></textarea>
-                    <button type="button" onclick="applyPastedSupabaseConfig()" class="settings-action-btn primary" style="width:100%;">Apply &amp; Connect</button>
+                    <label for="pasteConfigInput" class="form-label no-margin">Config String (MITRACKCFG1:… or JSON)</label>
+                    <textarea id="pasteConfigInput" class="paste-config-input" placeholder="Paste MITRACKCFG1:… here"></textarea>
+                    <button type="button" onclick="applyPastedSupabaseConfig()" class="settings-action-btn primary full-w">Apply &amp; Connect</button>
                 </div>
             </div>
 
             <!-- Card 2: Google Sheets Bridge (Optional Tools) -->
             <div class="settings-card settings-card-soft stack-sm">
                 <div class="card-header-row">
-                    <span style="font-size:12.5px;font-weight:800;color:var(--mocha);">Google Sheets Bridge (Optional)</span>
-                    <span class="tag" style="background:var(--tan);color:var(--white);">Import / Export</span>
+                    <span class="settings-card-title">Google Sheets Bridge (Optional)</span>
+                    <span class="tag tag-tan">Import / Export</span>
                 </div>
                 <div>
                     <label for="sheetWebAppUrl" class="form-label">Apps Script Web App URL (Code.gs v8)</label>
-                    <input id="sheetWebAppUrl" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/.../exec">
+                    <input id="sheetWebAppUrl" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/…/exec">
                 </div>
-                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                <div class="grid-2">
                     <div>
                         <label for="sheetProgramTab" class="form-label">Program Tab</label>
                         <input id="sheetProgramTab" type="text" class="field-input" placeholder="Auto-detect Macro 3">
@@ -547,38 +608,43 @@
                 </div>
                 <div class="settings-btn-row">
                     <button type="button" onclick="saveSyncSettings()" class="settings-action-btn outline">Save Sheet URL</button>
-                    <button type="button" onclick="refreshLibraryFromSheetBtn()" class="settings-action-btn outline">📚 Refresh Library</button>
+                    <button type="button" onclick="refreshLibraryFromSheetBtn()" class="settings-action-btn outline">
+                        <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                        <span>Refresh Library</span>
+                    </button>
                 </div>
                 <button type="button" onclick="openSmartScanPreview()" class="settings-action-btn bridge">
-                    🔍 <span id="smartScannerTitle">Scan Program ("Macro 3 - 2026")</span>
+                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+                    <span id="smartScannerTitle">Scan Program ("Macro 3 - 2026")</span>
                 </button>
-                <button type="button" onclick="exportReportToSheetBtn()" class="settings-action-btn secondary" style="width:100%;">
-                    ⬆️ Export Report (Workout Logs &amp; Meal Plan)
+                <button type="button" onclick="exportReportToSheetBtn()" class="settings-action-btn secondary full-w">
+                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    <span>Export Report (Workout Logs &amp; Meal Plan)</span>
                 </button>
             </div>
 
             <!-- Smart Scan Preview Box -->
-            <div id="smartScanPreviewBox" class="hidden stack-sm" style="border-top:1px solid var(--honey);padding-top:12px;">
-                <div class="card-header-row" style="flex-wrap:wrap;gap:6px;">
-                    <span id="scanSummaryText" style="font-size:12px;font-weight:800;color:var(--mocha);">Scan complete</span>
-                    <div style="display:flex;gap:6px;">
-                        <button type="button" onclick="toggleAllScannedExercises(true)" class="btn-outline" style="padding:5px 8px;font-size:11px;">Select All</button>
-                        <button type="button" onclick="applyScannedWeeks()" style="padding:6px 11px;border-radius:10px;background:var(--sage);color:var(--white);font-size:11px;font-weight:800;">Apply</button>
+            <div id="smartScanPreviewBox" class="hidden stack-sm scan-preview-box">
+                <div class="card-header-row wrap-row">
+                    <span id="scanSummaryText" class="settings-card-title">Scan complete</span>
+                    <div class="scan-actions">
+                        <button type="button" onclick="toggleAllScannedExercises(true)" class="btn-outline bulk-mini-btn">Select All</button>
+                        <button type="button" onclick="applyScannedWeeks()" class="btn-sage-sm">Apply</button>
                     </div>
                 </div>
-                <label style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:var(--mocha);cursor:pointer;">
-                    <input id="preserveLogsCheckbox" type="checkbox" checked style="width:16px;height:16px;accent-color:var(--mocha);">
+                <label class="check-inline scan-preserve-lbl">
+                    <input id="preserveLogsCheckbox" type="checkbox" checked class="check-input-sm">
                     <span id="preserveLogsLabel">Keep logged sets, Saturday &amp; Bé Mi's added exercises</span>
                 </label>
-                <div id="scanPreviewList" style="max-height:220px;overflow-y:auto;" class="stack-sm"></div>
+                <div id="scanPreviewList" class="scan-preview-list stack-sm"></div>
             </div>
 
             <!-- Card 3: Local Device Backup -->
-            <div style="border-top:1px solid rgba(203,179,146,0.7);padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:11px;font-weight:700;color:var(--cocoa);">Local JSON Backup:</span>
-                <div style="display:flex;gap:6px;">
-                    <button type="button" onclick="exportBackupJson()" class="btn-outline" style="padding:8px 10px;font-size:11px;min-height:40px;">Export JSON</button>
-                    <label class="btn-outline" style="padding:8px 10px;font-size:11px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center;">
+            <div class="backup-footer-row">
+                <span class="backup-label">Local JSON Backup:</span>
+                <div class="backup-actions">
+                    <button type="button" onclick="exportBackupJson()" class="btn-outline backup-btn">Export JSON</button>
+                    <label class="btn-outline backup-btn">
                         Import JSON
                         <input id="importBackupInput" type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden">
                     </label>
@@ -588,25 +654,27 @@
     </div>
 
     <!-- MODAL 4: CLIENT MANAGEMENT -->
-    <div id="clientModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeClientModal()">
-        <div class="modal-sheet stack-md">
+    <div id="clientModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="clientModalTitle" aria-hidden="true" onclick="if(event.target===this) closeClientModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
             <div class="card-header-row">
-                <div>
-                    <h3 class="section-h2" style="font-size:16px;">Clients &amp; Programs</h3>
+                <div class="min-w-0">
+                    <h3 id="clientModalTitle" class="section-h2 section-h2-md">Clients &amp; Programs</h3>
                     <p class="section-sub">Each client keeps separate programs, 1RM history &amp; nutrition</p>
                 </div>
-                <button onclick="closeClientModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeClientModal()" class="modal-close" aria-label="Close clients">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
             <div id="clientListBox" class="stack-sm"></div>
 
             <button id="showAddClientBtn" type="button" onclick="openClientForm(null)" class="btn-dashed-cta">
-                <span>➕</span>
+                <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
                 <span>Add New Client</span>
             </button>
 
-            <div id="clientFormBox" class="hidden stack-sm" style="padding:13px;border-radius:18px;background:var(--ivory);border:1px solid var(--honey);">
-                <p id="clientFormTitle" style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">Add New Client</p>
+            <div id="clientFormBox" class="hidden stack-sm settings-card">
+                <p id="clientFormTitle" class="settings-card-title no-margin">Add New Client</p>
                 <div>
                     <label for="clientNameInput" class="form-label">Client Name</label>
                     <input id="clientNameInput" type="text" maxlength="40" class="field-input" placeholder="e.g., Chloe">
@@ -625,7 +693,7 @@
                             <option value="SHEET">Scan from Google Sheet tab (after save)</option>
                         </select>
                     </div>
-                    <div id="clientBlankFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                    <div id="clientBlankFields" class="grid-2">
                         <div>
                             <label for="clientSessionsPerWeek" class="form-label">Sessions / week</label>
                             <select id="clientSessionsPerWeek" class="field-select">
@@ -658,9 +726,9 @@
                 </div>
                 <div id="clientOwnUrlField">
                     <label for="clientWebAppUrlInput" class="form-label">Client Web App URL</label>
-                    <input id="clientWebAppUrlInput" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/.../exec">
+                    <input id="clientWebAppUrlInput" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/…/exec">
                 </div>
-                <div id="clientTabFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+                <div id="clientTabFields" class="grid-2">
                     <div>
                         <label for="clientProgramTabInput" class="form-label">Program Tab</label>
                         <input id="clientProgramTabInput" type="text" class="field-input" placeholder="e.g., Program Chloe">
@@ -672,73 +740,97 @@
                 </div>
                 <p id="clientSheetHint" class="form-hint">Uses the shared Google Sheet bridge strictly for optional import/export.</p>
 
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" onclick="saveClientForm()" class="btn-full-primary" style="flex:1;min-width:140px;">Save Client</button>
+                <div class="client-form-actions">
+                    <button type="button" onclick="saveClientForm()" class="btn-full-primary footer-save-btn">Save Client</button>
                     <button type="button" onclick="closeClientForm()" class="btn-outline">Cancel</button>
                 </div>
-                <button id="deleteClientBtn" type="button" onclick="handleDeleteClientClick()" class="hidden btn-outline" style="color:var(--danger);border-color:var(--danger);">Delete Client from Device</button>
+                <button id="deleteClientBtn" type="button" onclick="handleDeleteClientClick()" class="hidden btn-danger full-w">Delete Client from Device</button>
             </div>
         </div>
     </div>
 
     <!-- MODAL 5: + SATURDAY BONUS SESSION PRESET PICKER -->
-    <div id="saturdayModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeSaturdayModal()">
-        <div class="modal-sheet stack-md">
+    <div id="saturdayModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="saturdayModalTitle" aria-hidden="true" onclick="if(event.target===this) closeSaturdayModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
             <div class="card-header-row">
-                <div>
-                    <h3 class="section-h2" style="font-size:16px;">+ Add Bonus Saturday Session</h3>
+                <div class="min-w-0">
+                    <h3 id="saturdayModalTitle" class="section-h2 section-h2-md">+ Add Bonus Saturday Session</h3>
                     <p id="saturdayModalSubtitle" class="section-sub">Choose a light template or blank session</p>
                 </div>
-                <button onclick="closeSaturdayModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeSaturdayModal()" class="modal-close" aria-label="Close Saturday presets">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
             <div class="stack-sm">
-                <button onclick="createSaturdaySession('GLUTE_PUMP')" class="planner-session-row" style="text-align:left;width:100%;">
-                    <div>
-                        <p style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">🍑 Glute &amp; Upper Glute Pump</p>
-                        <p style="margin:2px 0 0;font-size:11px;color:var(--cocoa);">Cable Kickback • Hip Abduction • Kas Hip Thrust (2–3 RIR)</p>
+                <button type="button" onclick="createSaturdaySession('GLUTE_PUMP')" class="planner-session-row sat-preset-btn">
+                    <div class="min-w-0">
+                        <p class="sat-preset-title">Glute &amp; Upper Glute Pump</p>
+                        <p class="sat-preset-desc">Cable Kickback • Hip Abduction • Kas Hip Thrust (2–3 RIR)</p>
                     </div>
-                    <span class="tag">3 ex</span>
+                    <span class="tag mono">3 ex</span>
                 </button>
-                <button onclick="createSaturdaySession('BACK_POSTURE')" class="planner-session-row" style="text-align:left;width:100%;">
-                    <div>
-                        <p style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">🦋 Upper Back &amp; Posture</p>
-                        <p style="margin:2px 0 0;font-size:11px;color:var(--cocoa);">Seated Cable Row • Cable Pullover • Rear Delt Flyes</p>
+                <button type="button" onclick="createSaturdaySession('BACK_POSTURE')" class="planner-session-row sat-preset-btn">
+                    <div class="min-w-0">
+                        <p class="sat-preset-title">Upper Back &amp; Posture</p>
+                        <p class="sat-preset-desc">Seated Cable Row • Cable Pullover • Rear Delt Flyes</p>
                     </div>
-                    <span class="tag">3 ex</span>
+                    <span class="tag mono">3 ex</span>
                 </button>
-                <button onclick="createSaturdaySession('CARDIO_CORE')" class="planner-session-row" style="text-align:left;width:100%;">
-                    <div>
-                        <p style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">🚶‍♀️ Cardio Zone 2 &amp; Core Mobility</p>
-                        <p style="margin:2px 0 0;font-size:11px;color:var(--cocoa);">Bench Leg Raises • Dragon Flag + 25-min Incline Walk</p>
+                <button type="button" onclick="createSaturdaySession('CARDIO_CORE')" class="planner-session-row sat-preset-btn">
+                    <div class="min-w-0">
+                        <p class="sat-preset-title">Cardio Zone 2 &amp; Core Mobility</p>
+                        <p class="sat-preset-desc">Bench Leg Raises • Dragon Flag + 25-min Incline Walk</p>
                     </div>
-                    <span class="tag">2 ex</span>
+                    <span class="tag mono">2 ex</span>
                 </button>
-                <button onclick="createSaturdaySession('EMPTY')" class="planner-session-row" style="text-align:left;width:100%;border-style:dashed;">
-                    <div>
-                        <p style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">✨ Blank Session (Pick Exercises)</p>
-                        <p id="saturdayEmptyDesc" style="margin:2px 0 0;font-size:11px;color:var(--cocoa);">Open Saturday to add exercises freely</p>
+                <button type="button" onclick="createSaturdaySession('EMPTY')" class="planner-session-row sat-preset-btn sat-preset-dashed">
+                    <div class="min-w-0">
+                        <p class="sat-preset-title">Blank Session (Pick Exercises)</p>
+                        <p id="saturdayEmptyDesc" class="sat-preset-desc">Open Saturday to add exercises freely</p>
                     </div>
-                    <span class="tag">0 ex</span>
+                    <span class="tag mono">0 ex</span>
                 </button>
             </div>
         </div>
     </div>
 
     <!-- MODAL 6: EDIT ANCHOR 1RM -->
-    <div id="editAnchorModal" class="hidden modal-backdrop" onclick="if(event.target===this) closeEditAnchorModal()">
-        <div class="modal-sheet stack-md">
+    <div id="editAnchorModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editAnchorTitle" aria-hidden="true" onclick="if(event.target===this) closeEditAnchorModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
             <div class="card-header-row">
-                <div>
-                    <h3 id="editAnchorTitle" class="section-h2" style="font-size:16px;">Update Anchor 1RM</h3>
+                <div class="min-w-0">
+                    <h3 id="editAnchorTitle" class="section-h2 section-h2-md">Update Anchor 1RM</h3>
                     <p class="section-sub">Reference benchmark for RPE Target Load calculation</p>
                 </div>
-                <button onclick="closeEditAnchorModal()" class="modal-close" aria-label="Close">✕</button>
+                <button type="button" onclick="closeEditAnchorModal()" class="modal-close" aria-label="Close Anchor editor">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
             <div>
-                <label for="editAnchorInput" style="display:block;font-size:12px;font-weight:800;color:var(--mocha);margin-bottom:5px;">New Anchor 1RM (kg)</label>
+                <label for="editAnchorInput" class="form-label">New Anchor 1RM (kg)</label>
                 <input id="editAnchorInput" type="text" inputmode="decimal" class="field-input mono">
             </div>
-            <button onclick="saveEditedAnchor()" class="btn-full-primary">Save Anchor 1RM</button>
+            <button type="button" onclick="saveEditedAnchor()" class="btn-full-primary">Save Anchor 1RM</button>
+        </div>
+    </div>
+
+    <!-- MODAL 7: EDITORIAL 390PX SHARE CARD PREVIEW -->
+    <div id="editorialShareModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editorialShareTitle" aria-hidden="true" onclick="if(event.target===this) closeShareCardModal()">
+        <div class="modal-sheet stack-md" tabindex="-1">
+            <div class="card-header-row">
+                <div class="min-w-0">
+                    <p class="eyebrow kicker-tan">Export 2× PNG</p>
+                    <h3 id="editorialShareTitle" class="section-h2 section-h2-md">Share Workout Card</h3>
+                </div>
+                <button type="button" onclick="closeShareCardModal()" class="modal-close" aria-label="Close share preview">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div id="editorialSharePreview" class="ed-preview-scroll"></div>
+            <div class="nutri-modal-actions">
+                <button type="button" onclick="closeShareCardModal()" class="btn btn-secondary">Close</button>
+                <button type="button" onclick="downloadEditorialCardPng()" class="btn btn-primary">Download PNG (2×)</button>
+            </div>
         </div>
     </div>
 

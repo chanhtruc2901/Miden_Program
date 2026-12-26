@@ -3,6 +3,8 @@
  * Supports both comma `,` and dot `.` decimal input on iOS keyboards.
  */
 import * as engine from './nutritionEngine.js';
+import { openModal, closeModal } from '../../ui/modalManager.js';
+import { icon } from '../../ui/icons.js';
 
 let draftConfig = null;
 let activeClientId = 'be-mi';
@@ -39,6 +41,7 @@ function ensureContainer() {
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', 'nutriCoachTitle');
+    el.setAttribute('aria-hidden', 'true');
     el.addEventListener('click', (e) => {
       if (e.target === el) closeNutritionSetup();
     });
@@ -89,7 +92,7 @@ function buildPreviewHtml(cfg) {
       </div>
 
       <div class="nutri-preview-water mono">
-        💧 Water: <b>${fmtDec(tgt.waterMinL)}–${fmtDec(tgt.waterMaxL)} L</b> · 👟 Steps: <b>${escapeHtml(cfg.stepsTarget)}</b>
+        Water: <b>${fmtDec(tgt.waterMinL)}–${fmtDec(tgt.waterMaxL)} L</b> · Steps: <b>${escapeHtml(cfg.stepsTarget)}</b>
       </div>
     </div>
   `;
@@ -102,7 +105,7 @@ function updatePreviewOnly(el) {
 
 function renderForm(el) {
   const goalOptionsHtml = engine.GOAL_OPTIONS.map((g) =>
-    `<button type="button" class="nutri-seg-btn ${draftConfig.goal === g.value ? 'is-active' : ''}" data-cfg-goal="${g.value}">${escapeHtml(g.label)}</button>`
+    `<button type="button" class="nutri-seg-btn ${draftConfig.goal === g.value ? 'is-active' : ''}" data-cfg-goal="${g.value}" aria-pressed="${draftConfig.goal === g.value ? 'true' : 'false'}">${escapeHtml(g.label)}</button>`
   ).join('');
 
   const palOptionsHtml = engine.PAL_OPTIONS.map((p) =>
@@ -110,7 +113,7 @@ function renderForm(el) {
   ).join('');
 
   const stepsOptionsHtml = engine.STEPS_OPTIONS.map((s) =>
-    `<button type="button" class="nutri-seg-btn ${draftConfig.stepsTarget === s ? 'is-active' : ''}" data-cfg-steps="${escapeHtml(s)}">${escapeHtml(s)}</button>`
+    `<button type="button" class="nutri-seg-btn ${draftConfig.stepsTarget === s ? 'is-active' : ''}" data-cfg-steps="${escapeHtml(s)}" aria-pressed="${draftConfig.stepsTarget === s ? 'true' : 'false'}">${escapeHtml(s)}</button>`
   ).join('');
 
   const dairyOptionsHtml = engine.DAIRY_WHEY_PRESETS.map((p) =>
@@ -122,13 +125,13 @@ function renderForm(el) {
   ).join('');
 
   el.innerHTML = `
-    <div class="modal-sheet stack-md nutri-modal-sheet">
+    <div class="modal-sheet stack-md nutri-modal-sheet" tabindex="-1">
       <div class="nutri-modal-header">
         <div class="min-w-0">
           <p class="nutri-eyebrow">NUTRITION ENGINE · MODULE 4</p>
           <h3 id="nutriCoachTitle" class="nutri-modal-title">Nutrition Setup</h3>
         </div>
-        <button type="button" class="modal-close nutri-touch-target" aria-label="Close" data-coach-close="1">✕</button>
+        <button type="button" class="modal-close nutri-touch-target" aria-label="Close" data-coach-close="1">${icon('x', 16)}</button>
       </div>
 
       <div id="nutriCoachPreview">${buildPreviewHtml(draftConfig)}</div>
@@ -138,8 +141,8 @@ function renderForm(el) {
         <div class="nutri-seg-row">${goalOptionsHtml}</div>
 
         <div class="nutri-seg-row" style="margin-top:8px;">
-          <button type="button" class="nutri-seg-btn ${draftConfig.gender === 'female' ? 'is-active' : ''}" data-cfg-gender="female">Female</button>
-          <button type="button" class="nutri-seg-btn ${draftConfig.gender === 'male' ? 'is-active' : ''}" data-cfg-gender="male">Male</button>
+          <button type="button" class="nutri-seg-btn ${draftConfig.gender === 'female' ? 'is-active' : ''}" data-cfg-gender="female" aria-pressed="${draftConfig.gender === 'female' ? 'true' : 'false'}">Female</button>
+          <button type="button" class="nutri-seg-btn ${draftConfig.gender === 'male' ? 'is-active' : ''}" data-cfg-gender="male" aria-pressed="${draftConfig.gender === 'male' ? 'true' : 'false'}">Male</button>
         </div>
 
         <div class="nutri-grid-2" style="margin-top:8px;">
@@ -184,7 +187,7 @@ function renderForm(el) {
           </label>
         </div>
 
-        <div class="nutri-grid-2" style="margin-top:8px;">
+        <div class="stack-sm" style="margin-top:8px;">
           <label class="nutri-field">
             <span>Training hrs / day</span>
             <input type="text" inputMode="decimal" class="nutri-input mono" data-cfg-num="trainingHours" value="${escapeHtml(fmtDec(draftConfig.trainingHours))}" />
@@ -246,14 +249,20 @@ function renderForm(el) {
   el.querySelectorAll('[data-cfg-gender]').forEach((btn) => {
     btn.addEventListener('click', () => {
       draftConfig.gender = btn.getAttribute('data-cfg-gender') === 'female' ? 'female' : 'male';
-      el.querySelectorAll('[data-cfg-gender]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      el.querySelectorAll('[data-cfg-gender]').forEach((b) => {
+        b.classList.toggle('is-active', b === btn);
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
       updatePreviewOnly(el);
     });
   });
   el.querySelectorAll('[data-cfg-steps]').forEach((btn) => {
     btn.addEventListener('click', () => {
       draftConfig.stepsTarget = btn.getAttribute('data-cfg-steps') || '8k–10k';
-      el.querySelectorAll('[data-cfg-steps]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      el.querySelectorAll('[data-cfg-steps]').forEach((b) => {
+        b.classList.toggle('is-active', b === btn);
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
       updatePreviewOnly(el);
     });
   });
@@ -300,10 +309,9 @@ export function openNutritionSetup(opts = {}) {
   draftConfig = { ...engine.loadConfig(activeClientId) };
   const el = ensureContainer();
   renderForm(el);
-  el.classList.remove('hidden');
+  openModal(el);
 }
 
 export function closeNutritionSetup() {
-  const el = document.getElementById('nutriCoachModal');
-  if (el) el.classList.add('hidden');
+  closeModal('nutriCoachModal');
 }

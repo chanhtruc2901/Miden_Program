@@ -1,23 +1,208 @@
+/* =====================================================================
+   MiTrack v9 — Pantone Warm Neutrals Design Tokens (Light + Dark Parity)
+   ===================================================================== */
+
 :root {
-    --glazed: #E6DCCC;
-    --ivory: #F5EFE6;
-    --beige: #DFCAAE;
-    --honey: #CBB392;
-    --tan: #A77E5F;
-    --cocoa: #6C5042;
-    --mocha: #3A2819;
-    --mocha-hover: #4E3724;
-    --white: #FFFFFF;
-    --sage: #2E6B4E;
-    --sage-bg: #E5F0EA;
-    --amber: #9A5B13;
-    --amber-bg: #F8EBD4;
-    --danger: #9E3325;
-    --danger-bg: #F9E5E2;
+  color-scheme: light;
 
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-    --font-mono: "Roboto Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Raw Pantone Warm Neutrals Palette */
+  --glazed: #E6DCCC;
+  --ivory: #F5EFE6;
+  --beige: #DFCAAE;
+  --honey: #CBB392;
+  --tan: #A77E5F;
+  --cocoa: #6C5042;
+  --mocha: #3A2819;
+  --mocha-hover: #4E3724;
+  --white: #FFFFFF;
 
-    --safe-top: env(safe-area-inset-top, 0px);
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Semantic Surfaces */
+  --bg-canvas: #E6DCCC;
+  --bg-surface: #F5EFE6;
+  --bg-surface-alt: #DFCAAE;
+  --bg-surface-soft: rgba(230, 220, 204, 0.72);
+  --bg-surface-muted: rgba(223, 202, 174, 0.45);
+  --bg-surface-card-inner: rgba(255, 255, 255, 0.7);
+  --bg-elevated: #F5EFE6;
+  --bg-input: #FFFFFF;
+  --bg-glass: rgba(230, 220, 204, 0.92);
+  --bg-nav-glass: rgba(245, 239, 230, 0.94);
+  --bg-hero: #3A2819;
+  --bg-hero-chip: rgba(255, 255, 255, 0.11);
+  --bg-hero-track: rgba(223, 202, 174, 0.28);
+  --bg-hero-divider: rgba(203, 179, 146, 0.28);
+  --bg-backdrop: rgba(58, 40, 25, 0.56);
+  --bg-toast: #3A2819;
+  --bg-logo: #F5EEE4;
+  --bg-selection: rgba(167, 126, 95, 0.25);
+
+  /* Semantic Borders */
+  --border-subtle: #CBB392;
+  --border-hairline: rgba(203, 179, 146, 0.65);
+  --border-strong: #A77E5F;
+  --border-focus: #8A6144;
+  --border-focus-ring: rgba(167, 126, 95, 0.28);
+  --border-hero-chip: rgba(203, 179, 146, 0.3);
+
+  /* Semantic Text */
+  --text-primary: #3A2819;
+  --text-secondary: #6C5042;
+  --text-muted: #6C5042;
+  --text-eyebrow: #6C5042;
+  --text-kicker: #8A6346;
+  --text-inverse: #FFFFFF;
+  --text-hero: #F5EFE6;
+  --text-hero-strong: #FFFFFF;
+  --text-hero-muted: #DFCAAE;
+  --text-hero-subtle: #CBB392;
+
+  /* Semantic Accents & States */
+  --accent: #3A2819;
+  --accent-hover: #4E3724;
+  --accent-text: #FFFFFF;
+  --accent-chip-bg: #DFCAAE;
+  --accent-chip-text: #3A2819;
+
+  --sage: #2E6B4E;
+  --sage-bg: #E5F0EA;
+  --sage-soft: rgba(46, 107, 78, 0.14);
+  --sage-border: rgba(46, 107, 78, 0.38);
+  --sage-hero: #7CE0A8;
+  --sage-text-on: #FFFFFF;
+
+  --amber: #9A5B13;
+  --amber-bg: #F8EBD4;
+  --amber-soft: rgba(154, 91, 19, 0.16);
+  --amber-border: rgba(154, 91, 19, 0.32);
+
+  --danger: #9E3325;
+  --danger-bg: #F9E5E2;
+  --danger-border: rgba(158, 51, 37, 0.3);
+
+  --cond-text: #8A4B1C;
+  --cond-bg: rgba(180, 100, 40, 0.14);
+  --cond-border: rgba(180, 100, 40, 0.28);
+
+  --plyo-text: #4D3A7D;
+  --plyo-bg: rgba(92, 74, 140, 0.13);
+  --plyo-border: rgba(92, 74, 140, 0.28);
+
+  --ex-done-bg: #EDF4F0;
+  --ex-del-bg: #FDF5F4;
+  --chart-secondary: #A77E5F;
+  --track-bg: rgba(203, 179, 146, 0.45);
+  --track-planned: rgba(167, 126, 95, 0.38);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236C5042' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Radii (Concentric Scale) */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-2xl: 26px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(58, 40, 25, 0.06);
+  --shadow-sm: 0 2px 8px rgba(58, 40, 25, 0.06);
+  --shadow-hero: 0 6px 18px rgba(58, 40, 25, 0.16);
+  --shadow-sheet: 0 -8px 32px rgba(58, 40, 25, 0.22);
+  --shadow-modal: 0 18px 42px rgba(58, 40, 25, 0.24);
+  --shadow-nav: 0 8px 24px rgba(58, 40, 25, 0.13);
+
+  /* Motion & Ergonomics */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --tap-min: 40px;
+  --tap-primary: 44px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #18130F;
+  --bg-surface: #231C16;
+  --bg-surface-alt: #2E241C;
+  --bg-surface-soft: rgba(46, 36, 28, 0.78);
+  --bg-surface-muted: rgba(74, 57, 43, 0.36);
+  --bg-surface-card-inner: rgba(29, 23, 18, 0.78);
+  --bg-elevated: #2A211A;
+  --bg-input: #1D1712;
+  --bg-glass: rgba(24, 19, 15, 0.92);
+  --bg-nav-glass: rgba(35, 28, 22, 0.95);
+  --bg-hero: #2E231A;
+  --bg-hero-chip: rgba(245, 239, 230, 0.08);
+  --bg-hero-track: rgba(223, 202, 174, 0.18);
+  --bg-hero-divider: rgba(203, 179, 146, 0.18);
+  --bg-backdrop: rgba(10, 8, 6, 0.72);
+  --bg-toast: #DFCAAE;
+  --bg-logo: #2E241C;
+  --bg-selection: rgba(223, 202, 174, 0.25);
+
+  --border-subtle: #4A392B;
+  --border-hairline: rgba(74, 57, 43, 0.75);
+  --border-strong: #8A6D55;
+  --border-focus: #DFCAAE;
+  --border-focus-ring: rgba(223, 202, 174, 0.28);
+  --border-hero-chip: rgba(203, 179, 146, 0.22);
+
+  --text-primary: #F5EFE6;
+  --text-secondary: #DFCAAE;
+  --text-muted: #CBB392;
+  --text-eyebrow: #CBB392;
+  --text-kicker: #D9B694;
+  --text-inverse: #18130F;
+  --text-hero: #F5EFE6;
+  --text-hero-strong: #FFFFFF;
+  --text-hero-muted: #DFCAAE;
+  --text-hero-subtle: #CBB392;
+
+  --accent: #DFCAAE;
+  --accent-hover: #EBDAC3;
+  --accent-text: #18130F;
+  --accent-chip-bg: #2E241C;
+  --accent-chip-text: #F5EFE6;
+
+  --sage: #6FC79B;
+  --sage-bg: rgba(46, 107, 78, 0.26);
+  --sage-soft: rgba(111, 199, 155, 0.18);
+  --sage-border: rgba(111, 199, 155, 0.42);
+  --sage-hero: #7CE0A8;
+  --sage-text-on: #122119;
+
+  --amber: #F0B66D;
+  --amber-bg: rgba(154, 91, 19, 0.26);
+  --amber-soft: rgba(240, 182, 109, 0.18);
+  --amber-border: rgba(240, 182, 109, 0.35);
+
+  --danger: #F08A7E;
+  --danger-bg: rgba(158, 51, 37, 0.26);
+  --danger-border: rgba(240, 138, 126, 0.36);
+
+  --cond-text: #F2B483;
+  --cond-bg: rgba(180, 100, 40, 0.24);
+  --cond-border: rgba(242, 180, 131, 0.35);
+
+  --plyo-text: #C6B8F2;
+  --plyo-bg: rgba(92, 74, 140, 0.28);
+  --plyo-border: rgba(198, 184, 242, 0.36);
+
+  --ex-done-bg: rgba(46, 107, 78, 0.18);
+  --ex-del-bg: rgba(158, 51, 37, 0.22);
+  --chart-secondary: #A77E5F;
+  --track-bg: rgba(203, 179, 146, 0.2);
+  --track-planned: rgba(223, 202, 174, 0.3);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23DFCAAE' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-hero: 0 8px 22px rgba(0, 0, 0, 0.38);
+  --shadow-sheet: 0 -10px 36px rgba(0, 0, 0, 0.52);
+  --shadow-modal: 0 20px 46px rgba(0, 0, 0, 0.56);
+  --shadow-nav: 0 10px 28px rgba(0, 0, 0, 0.44);
 }

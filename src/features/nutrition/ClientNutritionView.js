@@ -7,6 +7,7 @@ import * as engine from './nutritionEngine.js';
 import { renderMealCard } from './MealCheckinCard.js';
 import { openPlatingGuide } from './PlatingGuideModal.js';
 import { openNutritionSetup } from './CoachNutritionModal.js';
+import { icon } from '../../ui/icons.js';
 
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -14,7 +15,8 @@ const instanceState = {
   clientId: 'be-mi',
   selectedDateKey: null,
   container: null,
-  onChange: null
+  onChange: null,
+  onShare: null
 };
 
 function escapeHtml(str) {
@@ -131,8 +133,10 @@ function renderRingSvg(pct, colorVar, label) {
   const circ = 2 * Math.PI * r;
   const clamped = Math.max(0, Math.min(1, Number(pct) || 0));
   const dashOffset = circ * (1 - clamped);
+  const pctNum = Math.round(clamped * 100);
   return `
-    <svg class="nutri-ring-svg" viewBox="0 0 60 60" width="60" height="60" role="img" aria-label="${escapeHtml(label)} ${Math.round(clamped * 100)}%">
+    <svg class="nutri-ring-svg" viewBox="0 0 60 60" width="60" height="60" role="img" aria-label="${escapeHtml(label)} ${pctNum}%">
+      <title>${escapeHtml(label)}: ${pctNum}%</title>
       <circle class="nutri-ring-track" cx="30" cy="30" r="${r}" />
       <circle class="nutri-ring-fill" cx="30" cy="30" r="${r}"
         style="stroke:${colorVar};stroke-dasharray:${circ.toFixed(2)};stroke-dashoffset:${dashOffset.toFixed(2)};" />
@@ -169,7 +173,8 @@ async function commitDayLog(dateKey, updater) {
   }
   renderNutritionView(instanceState.container, {
     clientId: instanceState.clientId,
-    onChange: instanceState.onChange
+    onChange: instanceState.onChange,
+    onShare: instanceState.onShare
   });
 }
 
@@ -226,13 +231,22 @@ function bindEvents(container) {
       instanceState.selectedDateKey = targetKey;
       renderNutritionView(container, {
         clientId: instanceState.clientId,
-        onChange: instanceState.onChange
+        onChange: instanceState.onChange,
+        onShare: instanceState.onShare
       });
     });
   });
 
   const guideBtn = container.querySelector('[data-action="open-guide"]');
   if (guideBtn) guideBtn.addEventListener('click', openPlatingGuide);
+
+  const shareBtn = container.querySelector('[data-action="share-meal-plan"]');
+  if (shareBtn) {
+    shareBtn.addEventListener('click', () => {
+      if (typeof instanceState.onShare === 'function') instanceState.onShare();
+      else if (typeof window !== 'undefined' && typeof window.openShareCardModal === 'function') window.openShareCardModal('nutrition');
+    });
+  }
 
   const coachBtn = container.querySelector('[data-action="open-coach"]');
   if (coachBtn) {
@@ -249,7 +263,8 @@ function bindEvents(container) {
           }
           renderNutritionView(container, {
             clientId: instanceState.clientId,
-            onChange: instanceState.onChange
+            onChange: instanceState.onChange,
+            onShare: instanceState.onShare
           });
         }
       });
@@ -276,6 +291,7 @@ export function renderNutritionView(container, opts = {}) {
   instanceState.clientId = opts.clientId || instanceState.clientId || 'be-mi';
   instanceState.container = container;
   if (typeof opts.onChange === 'function') instanceState.onChange = opts.onChange;
+  if (typeof opts.onShare === 'function') instanceState.onShare = opts.onShare;
   if (!instanceState.selectedDateKey || opts.resetDate) instanceState.selectedDateKey = toDateKey(new Date());
 
   const plan = engine.getDailyPlan(instanceState.clientId);
@@ -298,6 +314,7 @@ export function renderNutritionView(container, opts = {}) {
         class="nutri-day-dot-btn ${isSelected ? 'is-selected' : ''}"
         data-action="select-date"
         data-date-key="${wd.dateKey}"
+        aria-pressed="${isSelected ? 'true' : 'false'}"
         aria-label="${wd.label} (${wd.dayNum}): ${titleText}">
         <span class="nutri-day-dot-label ${wd.isToday ? 'is-today' : ''}">${wd.label}</span>
         <span class="nutri-day-dot ${statusClass}">${wSummary.status === 'sage' ? '✓' : ''}</span>
@@ -317,11 +334,14 @@ export function renderNutritionView(container, opts = {}) {
           <h2 class="nutri-page-title">${escapeHtml(formatDisplayDate(dayKey))}</h2>
         </div>
         <div class="nutri-header-actions">
+          <button type="button" class="nutri-guide-btn nutri-icon-only-btn" data-action="share-meal-plan" aria-label="Share meal plan card" title="Share 2× editorial card">
+            ${icon('share', 15)}
+          </button>
           <button type="button" class="nutri-guide-btn nutri-coach-btn" data-action="open-coach" aria-label="Nutrition setup">
-            <span aria-hidden="true">⚙️</span><span>Setup</span>
+            ${icon('sliders', 15)}<span>Setup</span>
           </button>
           <button type="button" class="nutri-guide-btn" data-action="open-guide">
-            <span aria-hidden="true">📏</span><span>Portion Guide</span>
+            ${icon('ruler', 15)}<span>Guide</span>
           </button>
         </div>
       </div>
@@ -343,7 +363,7 @@ export function renderNutritionView(container, opts = {}) {
         <div class="nutri-rings-grid">
           <div class="nutri-ring-item">
             <div class="nutri-ring-wrap">
-              ${renderRingSvg(summary.mealPct, summary.mealPct >= 0.8 ? 'var(--sage)' : 'var(--mocha)', 'Meals')}
+              ${renderRingSvg(summary.mealPct, summary.mealPct >= 0.8 ? 'var(--sage)' : 'var(--accent)', 'Meals')}
               <span class="nutri-ring-center mono">${summary.completedMeals}/${summary.totalMeals}</span>
             </div>
             <span class="nutri-ring-label">Meals</span>
@@ -352,7 +372,7 @@ export function renderNutritionView(container, opts = {}) {
 
           <div class="nutri-ring-item">
             <div class="nutri-ring-wrap">
-              ${renderRingSvg(summary.waterPct, summary.waterPct >= 0.8 ? 'var(--sage)' : 'var(--tan)', 'Hydration')}
+              ${renderRingSvg(summary.waterPct, summary.waterPct >= 0.8 ? 'var(--sage)' : 'var(--chart-secondary)', 'Hydration')}
               <span class="nutri-ring-center mono">${Math.round(summary.waterPct * 100)}%</span>
             </div>
             <span class="nutri-ring-label">Hydration</span>
@@ -372,7 +392,7 @@ export function renderNutritionView(container, opts = {}) {
         <div class="nutri-quick-divider"></div>
 
         <div class="nutri-quick-row">
-          <span class="nutri-quick-label">💧 Quick Hydration</span>
+          <span class="nutri-quick-label">${icon('droplet', 15)}<span>Quick Hydration</span></span>
           <div class="nutri-water-actions">
             <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="250">+250ml</button>
             <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="500">+500ml</button>
@@ -381,7 +401,7 @@ export function renderNutritionView(container, opts = {}) {
         </div>
 
         <div class="nutri-quick-row nutri-steps-row">
-          <label class="nutri-quick-label" for="nutriStepsInput">👟 End-of-Day Steps</label>
+          <label class="nutri-quick-label" for="nutriStepsInput">${icon('footprints', 15)}<span>End-of-Day Steps</span></label>
           <div class="nutri-steps-input-wrap">
             <input id="nutriStepsInput"
               type="text"
@@ -396,7 +416,7 @@ export function renderNutritionView(container, opts = {}) {
         </div>
       </section>
 
-      <section class="stack-sm" aria-label="Hand-portion meals">
+      <section class="stack-sm nutri-meals-section" aria-label="Hand-portion meals">
         <div class="nutri-section-head">
           <h3 class="nutri-section-title">Hand-Portion Meals</h3>
           <span class="nutri-section-hint mono">${summary.completedMeals}/${summary.totalMeals} done</span>
@@ -407,10 +427,10 @@ export function renderNutritionView(container, opts = {}) {
       <section class="card stack-sm nutri-adherence-card" aria-label="7-day adherence">
         <div class="nutri-adherence-head">
           <div>
-            <h3 class="nutri-section-title" style="margin:0;">7-Day Adherence</h3>
+            <h3 class="nutri-section-title">7-Day Adherence</h3>
             <p class="nutri-adherence-sub">Tap any day to review or update</p>
           </div>
-          <span class="nutri-streak-pill mono">🔥 ${streak}-day streak</span>
+          <span class="nutri-streak-pill mono">${icon('flame', 13)}<span>${streak}-day streak</span></span>
         </div>
         <div class="nutri-week-dots">${dotsHtml}</div>
         <div class="nutri-legend-row">

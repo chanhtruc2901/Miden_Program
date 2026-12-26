@@ -285,3 +285,61 @@ test('Code.gs v8 parses cleanly and handles EXPORT_REPORT + chunked App_State_DB
   assert.equal(sheets.get('Meal_Plan').getRange('A1').getValue(), 'MITRACK — MEAL PLAN');
   assert.equal(sheets.get('Nutrition_Logs').getRange(2, 1).getValue(), '2026-12-26');
 });
+
+test('Design tokens, CSS motion/a11y rules, iOS 16px selects, and dark mode parity are intact', () => {
+  const tokensCss = fs.readFileSync(path.join(ROOT, 'src/styles/tokens.css'), 'utf8');
+  assert.ok(tokensCss.includes('[data-theme="dark"]'), 'Dark theme block required');
+  ['--bg-canvas', '--bg-surface', '--text-primary', '--accent', '--sage', '--amber', '--danger'].forEach((tok) => {
+    assert.ok(tokensCss.includes(tok), `Missing token ${tok}`);
+  });
+
+  const appCss = fs.readFileSync(path.join(ROOT, 'src/styles/app.css'), 'utf8');
+  assert.ok(appCss.includes('prefers-reduced-motion: reduce'), 'Reduced motion gate required');
+  assert.ok(appCss.includes(':focus-visible'), 'Keyboard focus-visible ring required');
+  assert.ok(appCss.includes('overscroll-behavior: contain'), 'Modal overscroll containment required');
+  assert.ok(appCss.includes('.btn-primary') && appCss.includes('.btn-secondary'), 'Shared button classes required');
+  assert.ok(!/transition\s*:\s*all\b/.test(appCss), 'Never use transition: all');
+  assert.ok(!appCss.includes('.auth-overlay'), 'Dead auth overlay styles must stay removed');
+
+  const nutriCss = fs.readFileSync(path.join(ROOT, 'src/styles/nutrition.css'), 'utf8');
+  assert.ok(!/\.nutri-select\s*\{[^}]*font-size\s*:\s*13px/.test(nutriCss), '.nutri-select must be >= 16px for iOS Safari');
+});
+
+test('index.html enforces WAI-ARIA dialogs, active nav state, and MiTrack brand purity', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(!/AIDENCOACH|MOMENTUM/i.test(html), 'Brand must stay MiTrack');
+  assert.ok(html.includes('aria-current="page"'), 'Active nav tab must set aria-current="page"');
+  assert.ok(html.includes('role="tablist"') && html.includes('role="tab"'), 'Segmented modal tabs must expose tablist/tab roles');
+
+  const modalBackdrops = [...html.matchAll(/<div[^>]*class="[^"]*modal-backdrop[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.ok(modalBackdrops.length >= 7, 'Expected all 7 static modals including editorialShareModal');
+  modalBackdrops.forEach((tag) => {
+    assert.ok(tag.includes('role="dialog"') && tag.includes('aria-modal="true"'), `Modal missing dialog ARIA: ${tag}`);
+  });
+});
+
+test('editorialCard renders 390px MiTrack workout and meal plan cards with zero forbidden brand names', async () => {
+  const { renderWorkoutCardHtml, renderMealPlanCardHtml } = await import('../features/export/editorialCard.js');
+  const wHtml = renderWorkoutCardHtml(
+    {
+      title: 'GLUTE - DEADLIFT',
+      dayShort: 'Mon (07/12)',
+      cardio: '10 min stretching',
+      cardioDone: true,
+      exercises: [
+        { name: 'DEADLIFT', sets: 3, reps: 5, load: 80, unit: 'kg', plusSet: true, note: 'Brace core', logs: [{ set: 1, load: 80, reps: 5, rpe: 8, done: true }, { set: 2, load: 80, reps: 5, rpe: 8, done: true }, { set: 3, load: 80, reps: 5, rpe: 8, done: true }] }
+      ]
+    },
+    { weekNumber: 2 },
+    'Bé Mi'
+  );
+  assert.ok(wHtml.includes('MITRACK • TRACK IT FOR MI'));
+  assert.ok(wHtml.includes('DEADLIFT') && wHtml.includes('✓ done') && wHtml.includes('80 kg'));
+  assert.ok(!/AIDENCOACH|MOMENTUM/i.test(wHtml));
+
+  const plan = nutritionEngine.getDailyPlan('be-mi');
+  const mHtml = renderMealPlanCardHtml(plan, 'Bé Mi');
+  assert.ok(mHtml.includes('MITRACK • NUTRITION PLAN') && mHtml.includes('Plating Rule:'));
+  assert.ok(!/AIDENCOACH|MOMENTUM/i.test(mHtml));
+});
+

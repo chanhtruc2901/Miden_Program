@@ -5,6 +5,9 @@
  * 3. Quick food swap list for 5 macro groups
  */
 
+import { openModal, closeModal } from '../../ui/modalManager.js';
+import { icon } from '../../ui/icons.js';
+
 export const SWAP_GROUPS = [
   {
     key: 'carb',
@@ -60,13 +63,13 @@ export function renderPlatingGuideHtml() {
   `).join('');
 
   return `
-    <div class="modal-sheet stack-md nutri-modal-sheet">
+    <div class="modal-sheet stack-md nutri-modal-sheet" tabindex="-1">
       <div class="nutri-modal-header">
         <div class="min-w-0">
           <p class="nutri-eyebrow">QUICK REFERENCE</p>
           <h3 id="nutriPlatingTitle" class="nutri-modal-title">Portion &amp; Swap Guide</h3>
         </div>
-        <button type="button" class="modal-close nutri-touch-target" aria-label="Close guide" data-nutri-close="1">✕</button>
+        <button type="button" class="modal-close nutri-touch-target" aria-label="Close guide" data-nutri-close="1">${icon('x', 16)}</button>
       </div>
 
       <div class="nutri-rule-card">
@@ -88,7 +91,7 @@ export function renderPlatingGuideHtml() {
       <div class="stack-sm">
         <div class="nutri-rule-inline-title">
           <span class="nutri-rule-badge nutri-rule-badge-sage">3</span>
-          <span class="nutri-rule-heading" style="margin:0;">Quick Food Swaps (5 Macro Groups)</span>
+          <span class="nutri-rule-heading">Quick Food Swaps (5 Macro Groups)</span>
         </div>
         <div class="stack-sm">${groupsHtml}</div>
       </div>
@@ -107,6 +110,7 @@ function ensureContainer() {
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-labelledby', 'nutriPlatingTitle');
+    el.setAttribute('aria-hidden', 'true');
     el.addEventListener('click', (e) => {
       if (e.target === el) closePlatingGuide();
     });
@@ -121,10 +125,9 @@ export function openPlatingGuide() {
   el.querySelectorAll('[data-nutri-close]').forEach((btn) => {
     btn.addEventListener('click', closePlatingGuide);
   });
-  el.classList.remove('hidden');
+  openModal(el);
 }
 
 export function closePlatingGuide() {
-  const el = document.getElementById('nutriPlatingModal');
-  if (el) el.classList.add('hidden');
+  closeModal('nutriPlatingModal');
 }

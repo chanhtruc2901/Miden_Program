@@ -32,6 +32,8 @@ import {
   triggerRenderAll
 } from '../../state/appContext.js';
 import { softDeleteE1RMEntry } from '../workout/workoutView.js';
+import { icon } from '../../ui/icons.js';
+import { openModal, closeModal } from '../../ui/modalManager.js';
 
 let isAddingByMi = false;
 let addModalMode = 'LIBRARY';
@@ -82,7 +84,7 @@ export function updateLibraryCountsUI() {
   };
   const totalLabel = loaded ? String(all.length) : '238';
   setTxt('toolbarLibraryLabel', `Browse Library (${totalLabel})`);
-  setTxt('addTabLibraryBtn', `📚 Library (${totalLabel})`);
+  setTxt('addTabLibraryBtn', `Library (${totalLabel})`);
   if (loaded) {
     setTxt('libTypeRESISTANCE', `Resistance (${res})`);
     setTxt('libTypeMOBILITY', `Mobility (${mob})`);
@@ -159,11 +161,11 @@ export function openAddExerciseModal(byMi = false, initialTab = 'LIBRARY', swapE
   if (swapTargetExId) {
     const session = getCurrentSession();
     const targetEx = session && session.exercises.find((e) => e.id === swapTargetExId);
-    titleEl.textContent = '🔄 Swap Exercise';
+    titleEl.textContent = 'Swap Exercise';
     subEl.textContent = targetEx ? `Replacing: ${targetEx.name}` : 'Pick a new exercise from library or add custom';
     if (manualBtn) manualBtn.textContent = 'Swap to this exercise';
   } else {
-    titleEl.textContent = byMi ? `✨ ${name} Bonus Exercise / Note` : 'Add Exercise to Session';
+    titleEl.textContent = byMi ? `${name} Bonus Exercise / Note` : 'Add Exercise to Session';
     subEl.textContent = byMi
       ? `Tagged as ADDED BY ${name.toUpperCase()} and auto-counted in Volume`
       : 'Pick from 238 Movement Science exercises or add custom';
@@ -181,33 +183,37 @@ export function openAddExerciseModal(byMi = false, initialTab = 'LIBRARY', swapE
 
   setLibTypeFilter('ALL', true);
   switchAddModalTab(initialTab || 'LIBRARY');
-  document.getElementById('addExerciseModal').classList.remove('hidden');
+  openModal('addExerciseModal');
 
   if (!isBaseLibraryLoaded()) {
     const listEl = document.getElementById('libPickerList');
     if (listEl) {
-      listEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--cocoa);font-size:12px;font-weight:700;">Loading Movement Science Library (238 exercises)...</div>';
+      listEl.innerHTML = '<div class="empty-state-card"><p class="empty-state-sub">Loading Movement Science Library (238 exercises)…</p></div>';
     }
     ensureExerciseLibraryLoaded().then(() => {
       populateExerciseDatalist();
       updateLibraryCountsUI();
       if (addModalMode === 'LIBRARY') renderLibraryPicker();
     }).catch(() => {
-      if (listEl) listEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--danger);font-size:12px;">Could not load exercise library.</div>';
+      if (listEl) listEl.innerHTML = '<div class="empty-state-card"><p class="empty-state-sub" style="color:var(--danger);">Could not load exercise library.</p></div>';
     });
   }
 }
 
 export function closeAddExerciseModal() {
-  document.getElementById('addExerciseModal').classList.add('hidden');
+  closeModal('addExerciseModal');
   swapTargetExId = null;
   libSelectedCodes.clear();
 }
 
 export function switchAddModalTab(tab) {
   addModalMode = tab === 'MANUAL' ? 'MANUAL' : 'LIBRARY';
-  document.getElementById('addTabLibraryBtn')?.classList.toggle('active', addModalMode === 'LIBRARY');
-  document.getElementById('addTabManualBtn')?.classList.toggle('active', addModalMode === 'MANUAL');
+  const libBtn = document.getElementById('addTabLibraryBtn');
+  const manBtn = document.getElementById('addTabManualBtn');
+  libBtn?.classList.toggle('active', addModalMode === 'LIBRARY');
+  manBtn?.classList.toggle('active', addModalMode === 'MANUAL');
+  libBtn?.setAttribute('aria-selected', addModalMode === 'LIBRARY' ? 'true' : 'false');
+  manBtn?.setAttribute('aria-selected', addModalMode === 'MANUAL' ? 'true' : 'false');
   document.getElementById('addPaneLibrary')?.classList.toggle('hidden', addModalMode !== 'LIBRARY');
   document.getElementById('addPaneManual')?.classList.toggle('hidden', addModalMode !== 'MANUAL');
   if (addModalMode === 'LIBRARY' && isBaseLibraryLoaded()) renderLibraryPicker();
@@ -216,7 +222,9 @@ export function switchAddModalTab(tab) {
 export function setLibTypeFilter(type, skipRender = false) {
   libFilterType = type || 'ALL';
   ['ALL', 'RESISTANCE', 'MOBILITY', 'CONDITIONING', 'PLYO', 'CUSTOM'].forEach((t) => {
-    document.getElementById(`libType${t}`)?.classList.toggle('active', libFilterType === t);
+    const el = document.getElementById(`libType${t}`);
+    el?.classList.toggle('active', libFilterType === t);
+    el?.setAttribute('aria-pressed', libFilterType === t ? 'true' : 'false');
   });
   if (!skipRender) renderLibraryPicker();
 }
@@ -304,9 +312,9 @@ export function renderLibraryPicker() {
 
   if (filtered.length === 0) {
     listEl.innerHTML = `
-      <div style="padding:18px 12px;text-align:center;border:1px dashed var(--honey);border-radius:14px;background:var(--ivory);">
-        <p style="margin:0;font-size:13px;font-weight:800;color:var(--mocha);">No matching exercises found</p>
-        <p style="margin:4px 0 0;font-size:11px;color:var(--cocoa);">Try different keywords or switch to the "✍️ Custom" tab.</p>
+      <div class="empty-state-card" style="border:1px dashed var(--border-subtle);border-radius:14px;">
+        <p class="empty-state-title">No matching exercises found</p>
+        <p class="empty-state-sub">Try different keywords or switch to the Custom tab.</p>
       </div>
     `;
     return;
@@ -323,13 +331,13 @@ export function renderLibraryPicker() {
     const safeCode = escapeHtml(code);
 
     const actionCtrl = isSwap
-      ? `<button type="button" onclick="applySwapWithLibraryItem('${safeCode}')" class="btn-soft" style="padding:6px 10px;font-size:11px;flex-shrink:0;">🔄 Swap</button>`
-      : `<input type="checkbox" ${isSel ? 'checked' : ''} onchange="toggleLibSelect('${safeCode}')" aria-label="Select ${escapeHtml(item.name)}" style="width:20px;height:20px;accent-color:var(--mocha);flex-shrink:0;cursor:pointer;">`;
+      ? `<button type="button" onclick="applySwapWithLibraryItem('${safeCode}')" class="btn-soft" style="min-height:36px;padding:0 10px;font-size:11px;flex-shrink:0;">${icon('swap', 13)}<span>Swap</span></button>`
+      : `<input type="checkbox" ${isSel ? 'checked' : ''} onchange="toggleLibSelect('${safeCode}')" aria-label="Select ${escapeHtml(item.name)}" class="check-input" style="cursor:pointer;">`;
 
     return `
       <div class="lib-item ${isSel ? 'selected' : ''}">
         <div class="lib-item-top">
-          <div onclick="${isSwap ? `applySwapWithLibraryItem('${safeCode}')` : `toggleLibSelect('${safeCode}')`}" class="min-w-0" style="flex:1;cursor:pointer;">
+          <div onclick="${isSwap ? `applySwapWithLibraryItem('${safeCode}')` : `toggleLibSelect('${safeCode}')`}" class="min-w-0 lib-item-body">
             <div class="tag-row" style="margin-bottom:3px;">
               <span class="tag tag-code">${safeCode}</span>
               ${isMob ? '<span class="tag tag-mob">MOBILITY</span>' : ''}
@@ -338,14 +346,14 @@ export function renderLibraryPicker() {
               ${item.phase ? `<span class="tag">${escapeHtml(item.phase)}</span>` : ''}
               ${item.isCustom ? '<span class="tag tag-mi">CUSTOM</span>' : ''}
             </div>
-            <div style="font-size:13px;font-weight:800;color:var(--mocha);line-height:1.25;">${escapeHtml(item.name)}</div>
-            <div style="font-size:11px;color:var(--cocoa);margin-top:2px;">${escapeHtml(subText)}${item.syn1 && item.syn1 !== 'None' ? ` • ${escapeHtml(item.syn1)}` : ''}</div>
+            <div class="lib-item-title">${escapeHtml(item.name)}</div>
+            <div class="lib-item-sub">${escapeHtml(subText)}${item.syn1 && item.syn1 !== 'None' ? ` • ${escapeHtml(item.syn1)}` : ''}</div>
           </div>
           ${actionCtrl}
         </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
-          ${(item.cue || item.bio) ? `<button type="button" onclick="toggleLibCue('${safeCode}')" style="background:none;border:none;padding:0;font-size:11px;font-weight:800;color:var(--tan);cursor:pointer;">${isExpanded ? '▾ Hide Cue' : '▸ 💡 Cues & Biomechanics'}</button>` : ''}
-          ${item.isCustom ? `<button type="button" onclick="deleteCustomLibraryItem('${safeCode}')" style="background:none;border:none;padding:0;font-size:11px;font-weight:700;color:var(--danger);cursor:pointer;margin-left:auto;">🗑 Delete custom</button>` : ''}
+        <div class="lib-item-actions">
+          ${(item.cue || item.bio) ? `<button type="button" onclick="toggleLibCue('${safeCode}')" class="lib-cue-btn">${isExpanded ? '▾ Hide Cues' : '▸ Cues &amp; Biomechanics'}</button>` : ''}
+          ${item.isCustom ? `<button type="button" onclick="deleteCustomLibraryItem('${safeCode}')" class="lib-del-btn">Delete custom</button>` : ''}
         </div>
         ${isExpanded ? `
           <div class="lib-cue-detail">
@@ -429,7 +437,7 @@ export function confirmAddSelectedFromLibrary() {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`✅ Added ${added.length} exercise${added.length > 1 ? 's' : ''} from library!`);
+  showToast(`Added ${added.length} exercise${added.length > 1 ? 's' : ''} from library`);
 }
 
 export function applySwapWithLibraryItem(code) {
@@ -450,7 +458,7 @@ export function applySwapWithLibraryItem(code) {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`🔄 Swapped to ${newEx.name}!`);
+  showToast(`Swapped to ${newEx.name}`);
 }
 
 export async function deleteCustomLibraryItem(code) {
@@ -561,7 +569,7 @@ export async function confirmAddExercise() {
       queueSessionDelta(week, session);
       closeAddExerciseModal();
       triggerRenderAll();
-      showToast(`🔄 Swapped to ${nameRaw}!`);
+      showToast(`Swapped to ${nameRaw}`);
       return;
     }
   }
@@ -571,7 +579,7 @@ export async function confirmAddExercise() {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`Added ${nameRaw} to session!`);
+  showToast(`Added ${nameRaw} to session`);
 }
 
 function computeWeekVolume(week) {
@@ -598,6 +606,69 @@ function computeWeekVolume(week) {
   return { glute, gluteDone, back, backDone, quads, quadsDone, other, otherDone, mobility, mobilityDone };
 }
 
+export function jumpToWeekFromChart(weekId) {
+  if (!weekId || !ctx.appState?.weeks?.some((w) => w.id === weekId)) return;
+  ctx.appState.selectedWeekId = weekId;
+  ctx.appState.selectedDayIndex = 0;
+  persistNavState(true);
+  saveStateLocal(false);
+  triggerRenderAll();
+}
+
+function buildTufteVolumeSvg(weeks, activeWeekId) {
+  const maxSets = Math.max(15, ...weeks.map((w) => {
+    const v = computeWeekVolume(w);
+    return Math.max(v.glute, v.back);
+  }));
+  const W = 360;
+  const H = 138;
+  const padL = 28;
+  const padR = 12;
+  const padT = 22;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const baseY = padT + plotH;
+  const n = Math.max(1, weeks.length);
+  const slotW = plotW / n;
+  const barW = Math.max(8, Math.min(20, (slotW - 14) / 2));
+
+  const slotsHtml = weeks.map((w, i) => {
+    const v = computeWeekVolume(w);
+    const isCur = w.id === activeWeekId;
+    const gH = v.glute > 0 ? Math.max(2, (v.glute / maxSets) * plotH) : 0;
+    const bH = v.back > 0 ? Math.max(2, (v.back / maxSets) * plotH) : 0;
+    const cx = padL + slotW * i + slotW / 2;
+    const gX = cx - barW - 1.5;
+    const bX = cx + 1.5;
+    const safeId = escapeHtml(w.id);
+
+    const outlineW = Math.min(slotW - 6, barW * 2 + 12);
+    const outlineX = cx - outlineW / 2;
+
+    return `
+      <g class="svg-week-btn" role="button" tabindex="0" aria-label="Jump to Week ${w.weekNumber || i + 1}: ${v.glute} glute sets, ${v.back} back sets" onclick="jumpToWeekFromChart('${safeId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();jumpToWeekFromChart('${safeId}')}">
+        ${isCur ? `<rect x="${outlineX.toFixed(1)}" y="${padT - 16}" width="${outlineW.toFixed(1)}" height="${plotH + 38}" rx="8" fill="var(--bg-surface-muted)" stroke="var(--accent)" stroke-width="1.35" />` : '<rect x="' + (padL + slotW * i).toFixed(1) + '" y="0" width="' + slotW.toFixed(1) + '" height="' + H + '" fill="transparent" />'}
+        <text x="${cx.toFixed(1)}" y="${padT - 5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--text-primary)" font-family="var(--font-mono)">${v.glute}/${v.back}</text>
+        ${gH > 0 ? `<rect x="${gX.toFixed(1)}" y="${(baseY - gH).toFixed(1)}" width="${barW.toFixed(1)}" height="${gH.toFixed(1)}" rx="3" fill="var(--accent)" />` : ''}
+        ${bH > 0 ? `<rect x="${bX.toFixed(1)}" y="${(baseY - bH).toFixed(1)}" width="${barW.toFixed(1)}" height="${bH.toFixed(1)}" rx="3" fill="var(--chart-secondary)" />` : ''}
+        <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" font-weight="${isCur ? '800' : '600'}" fill="${isCur ? 'var(--text-primary)' : 'var(--text-muted)'}" font-family="var(--font-mono)">W${w.weekNumber || i + 1}</text>
+      </g>
+    `;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;" role="img" aria-label="Week-over-Week Volume comparison for Glutes and Back">
+      <title>Week-over-Week Volume</title>
+      <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--border-hairline)" stroke-width="0.75" stroke-dasharray="3 3" />
+      <text x="${padL - 5}" y="${padT + 3}" text-anchor="end" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">${maxSets}</text>
+      <text x="${padL - 5}" y="${baseY + 3}" text-anchor="end" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">0</text>
+      <line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--border-subtle)" stroke-width="1" />
+      ${slotsHtml}
+    </svg>
+  `;
+}
+
 export function renderPlannerView() {
   const week = getCurrentWeek();
   if (!week) return;
@@ -622,51 +693,29 @@ export function renderPlannerView() {
     return `
       <div class="stat-box">
         <span class="eyebrow" style="font-size:10px;">${c.label}</span>
-        <div class="stat-val">${c.planned}${c.target ? `<span style="font-size:12px;font-weight:600;color:var(--cocoa);">/${c.target}</span>` : '<span style="font-size:12px;font-weight:600;color:var(--cocoa);"> sets</span>'}</div>
+        <div class="stat-val">${c.planned}${c.target ? `<span class="stat-val-unit">/${c.target}</span>` : '<span class="stat-val-unit"> sets</span>'}</div>
         <div class="stat-sub">Completed: <strong class="mono">${c.done}/${c.planned}</strong> (${donePct}%)</div>
-        <div class="mini-bar-track" style="position:relative;">
-          ${planPct > 0 ? `<div style="position:absolute;inset:0;width:${planPct}%;background:rgba(167,126,95,0.35);border-radius:999px;"></div>` : ''}
-          <div class="mini-bar-fill ${c.done >= c.planned && c.planned > 0 ? 'sage' : ''}" style="position:relative;width:${donePct}%;"></div>
+        <div class="mini-bar-track">
+          ${planPct > 0 ? `<div class="mini-bar-planned" style="width:${planPct}%;"></div>` : ''}
+          <div class="mini-bar-fill ${c.done >= c.planned && c.planned > 0 ? 'sage' : ''}" style="width:100%;transform:scaleX(${Math.max(0, Math.min(1, donePct / 100))});"></div>
         </div>
       </div>
     `;
   }).join('');
 
   const mobPillHtml = vol.mobility > 0
-    ? `<div style="margin-top:10px;padding:8px 11px;border-radius:12px;background:var(--sage-bg);border:1px solid rgba(46,107,78,0.22);font-size:11px;font-weight:800;color:var(--sage);">🧘 Mobility / Warm-up: <span class="mono">${vol.mobilityDone}/${vol.mobility}</span> sets (excluded from Hypertrophy Volume)</div>`
+    ? `<div class="mob-pill-banner">${icon('activity', 14)}<span>Mobility / Warm-up: <strong class="mono">${vol.mobilityDone}/${vol.mobility}</strong> sets (excluded from hypertrophy)</span></div>`
     : '';
 
-  const maxSets = Math.max(30, ...ctx.appState.weeks.map((w) => {
-    const v = computeWeekVolume(w);
-    return Math.max(v.glute, v.back);
-  }));
-
   document.getElementById('crossWeekVolumeChart').innerHTML = mobPillHtml + `
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:11px;font-weight:700;color:var(--cocoa);">
-      <span>Week-over-Week Volume</span>
-      <span style="display:flex;gap:10px;">
-        <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--mocha);margin-right:4px;"></i>Glutes</span>
-        <span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--tan);margin-right:4px;"></i>Back</span>
+    <div class="tufte-chart-head">
+      <span>Week-over-Week Volume (tap bar to jump)</span>
+      <span class="tufte-legend">
+        <span><i class="tufte-swatch primary"></i>Glutes</span>
+        <span><i class="tufte-swatch secondary"></i>Back</span>
       </span>
     </div>
-    <div class="cross-week-bars">
-      ${ctx.appState.weeks.map((w) => {
-        const v = computeWeekVolume(w);
-        const gH = Math.max(8, Math.round((v.glute / maxSets) * 100));
-        const bH = Math.max(8, Math.round((v.back / maxSets) * 100));
-        const isCur = w.id === week.id;
-        return `
-          <div class="cw-col">
-            <span class="mono" style="font-size:10px;font-weight:700;color:var(--mocha);">${v.glute}/${v.back}</span>
-            <div class="cw-bar-wrap" style="${isCur ? 'border:1.5px solid var(--mocha);' : ''}">
-              <div class="cw-bar-glute" style="height:${gH}%;"></div>
-              <div class="cw-bar-back" style="height:${bH}%;"></div>
-            </div>
-            <span style="font-size:10px;font-weight:${isCur ? '800' : '600'};color:${isCur ? 'var(--mocha)' : 'var(--cocoa)'};">W${w.weekNumber || '?'}</span>
-          </div>
-        `;
-      }).join('')}
-    </div>
+    ${buildTufteVolumeSvg(ctx.appState.weeks, week.id)}
   `;
 
   const hasSaturday = week.sessions.some((s) => s.dayOrder === 6 || /^(Thứ 7|Sat)/i.test(s.dayShort || ''));
@@ -676,15 +725,15 @@ export function renderPlannerView() {
     const doneEx = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
     const isCustomSat = !!s.isCustomSaturday || s.dayOrder === 6;
     return `
-      <div onclick="openSessionFromPlanner(${idx})" class="planner-session-row">
+      <div onclick="openSessionFromPlanner(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSessionFromPlanner(${idx})}" role="button" tabindex="0" class="planner-session-row">
         <div class="min-w-0" style="flex:1;">
-          <p style="margin:0;font-size:11px;font-weight:800;color:var(--tan);">${escapeHtml(s.dayShort)}</p>
-          <p style="margin:2px 0 0;font-size:14px;font-weight:800;color:var(--mocha);">${escapeHtml(s.title)}</p>
-          <p class="truncate" style="margin:2px 0 0;font-size:11px;color:var(--cocoa);">${s.exercises.length > 0 ? s.exercises.map((e) => escapeHtml(e.name)).join(' • ') : 'No exercises yet'}</p>
+          <p class="planner-row-day">${escapeHtml(s.dayShort)}</p>
+          <p class="planner-row-title">${escapeHtml(s.title)}</p>
+          <p class="truncate planner-row-sub">${s.exercises.length > 0 ? s.exercises.map((e) => escapeHtml(e.name)).join(' • ') : 'No exercises yet'}</p>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-          <span class="mono" style="font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;background:var(--white);border:1px solid var(--honey);color:var(--mocha);">${doneEx}/${s.exercises.length} done</span>
-          ${isCustomSat ? `<button type="button" onclick="event.stopPropagation(); removeCustomSaturdaySession(${idx})" title="Remove Saturday session" style="width:28px;height:28px;border-radius:999px;background:var(--danger-bg);color:var(--danger);font-size:12px;font-weight:800;">✕</button>` : ''}
+        <div class="planner-row-right">
+          <span class="mono planner-done-pill">${doneEx}/${s.exercises.length} done</span>
+          ${isCustomSat ? `<button type="button" onclick="event.stopPropagation(); removeCustomSaturdaySession(${idx})" class="planner-del-sat-btn" aria-label="Remove Saturday session">${icon('x', 14)}</button>` : ''}
         </div>
       </div>
     `;

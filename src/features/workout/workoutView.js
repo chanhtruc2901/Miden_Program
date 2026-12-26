@@ -24,6 +24,8 @@ import {
   triggerRenderAll
 } from '../../state/appContext.js';
 import { recomputeAllAnchorStats } from '../../services/syncEngine.js';
+import { icon } from '../../ui/icons.js';
+import { openModal, closeModal } from '../../ui/modalManager.js';
 
 let activeLoggerExerciseId = null;
 let loggerLoadStep = 2.5;
@@ -61,16 +63,16 @@ export function renderWeekAndDays() {
     const doneCount = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
     const isAllDone = s.exercises.length > 0 && doneCount === s.exercises.length;
     return `
-      <button onclick="handleDayChange(${idx})" class="day-chip ${isSelected ? 'active' : ''}">
+      <button type="button" onclick="handleDayChange(${idx})" class="day-chip ${isSelected ? 'active' : ''}" aria-pressed="${isSelected ? 'true' : 'false'}">
         <span>${escapeHtml(s.dayShort)}</span>
-        ${isAllDone ? '<span class="day-chip-check">✓</span>' : ''}
+        ${isAllDone ? `<span class="day-chip-check" aria-hidden="true">${icon('check', 13)}</span>` : ''}
       </button>
     `;
   }).join('');
 
   const satChipHtml = hasSaturday
     ? ''
-    : '<button id="addSaturdayChipBtn" onclick="openSaturdayModal()" class="day-chip bonus">+ Sat</button>';
+    : '<button id="addSaturdayChipBtn" type="button" onclick="openSaturdayModal()" class="day-chip bonus">+ Sat</button>';
 
   dayRow.innerHTML = chipsHtml + satChipHtml;
 }
@@ -105,7 +107,12 @@ export function renderActiveSession() {
   const pct = totalEx > 0 ? Math.round((completedEx / totalEx) * 100) : 0;
 
   document.getElementById('sessionProgressBadge').textContent = `${completedEx}/${totalEx} done`;
-  document.getElementById('sessionProgressBar').style.width = `${pct}%`;
+  const barEl = document.getElementById('sessionProgressBar');
+  if (barEl) {
+    barEl.style.transform = `scaleX(${Math.max(0, Math.min(1, pct / 100))})`;
+    barEl.setAttribute('data-pct', String(pct));
+    barEl.classList.toggle('is-complete', totalEx > 0 && completedEx === totalEx);
+  }
 
   const validIds = new Set(session.exercises.map((ex) => ex.id));
   Array.from(selectedDeleteIds).forEach((id) => {
@@ -119,9 +126,10 @@ export function renderActiveSession() {
   const editBtn = document.getElementById('toggleEditModeBtn');
   if (editBtn) {
     editBtn.classList.toggle('edit-active', isSessionEditMode);
+    editBtn.setAttribute('aria-pressed', isSessionEditMode ? 'true' : 'false');
     editBtn.innerHTML = isSessionEditMode
-      ? '<span>✓</span><span>Done</span>'
-      : '<span>✏️</span><span>Edit / Remove</span>';
+      ? `${icon('check', 15)}<span>Done</span>`
+      : `${icon('edit', 15)}<span>Edit / Remove</span>`;
   }
 
   const bulkBar = document.getElementById('bulkEditBar');
@@ -135,9 +143,10 @@ export function renderActiveSession() {
       if (delBtn) {
         const isArmed = Date.now() < bulkDeleteArmedUntil && selCount > 0;
         delBtn.disabled = selCount === 0;
-        delBtn.style.opacity = selCount === 0 ? '0.45' : '1';
         delBtn.classList.toggle('armed', isArmed);
-        delBtn.textContent = isArmed ? `✓ Confirm delete (${selCount})` : `🗑 Delete (${selCount})`;
+        delBtn.innerHTML = isArmed
+          ? `${icon('check', 13)}<span>Confirm delete (${selCount})</span>`
+          : `${icon('trash', 13)}<span>Delete (${selCount})</span>`;
       }
     }
   }
@@ -147,9 +156,14 @@ export function renderActiveSession() {
   const activeNameUpper = activeName.toUpperCase();
   if (session.exercises.length === 0) {
     container.innerHTML = `
-      <div class="card" style="text-align:center;padding:24px 16px;">
-        <p style="margin:0;font-size:14px;font-weight:800;color:var(--mocha);">No exercises in this session yet</p>
-        <p style="margin:4px 0 0;font-size:12px;color:var(--cocoa);">Tap "📚 Browse Library (238)", "+ Add", or "${escapeHtml(activeName)} — Add extra exercise" to get started.</p>
+      <div class="card empty-state-card">
+        <div class="empty-state-icon" aria-hidden="true">${icon('dumbbell', 22)}</div>
+        <p class="empty-state-title">No exercises in this session yet</p>
+        <p class="empty-state-sub">Start fast by picking from the Movement Science library or adding a custom exercise.</p>
+        <button type="button" onclick="openAddExerciseModal(false, 'LIBRARY')" class="btn btn-primary">
+          ${icon('book', 16)}
+          <span>Browse Library</span>
+        </button>
       </div>
     `;
   } else {
@@ -169,8 +183,8 @@ export function renderActiveSession() {
         const repStr = `${l.reps}${ex.plusSet && isLast ? '+' : ''}`;
         const weightStr = ex.unit === 'BW' ? 'BW' : `${l.load}`;
         return `
-          <button type="button" onclick="event.stopPropagation(); quickToggleSet('${ex.id}', ${sIdx})" class="quick-set-pill ${l.done ? 'done' : ''}" title="Tap to quick toggle Set ${l.set}">
-            <span>${l.done ? '✓' : '○'}</span>
+          <button type="button" onclick="event.stopPropagation(); quickToggleSet('${ex.id}', ${sIdx})" class="quick-set-pill ${l.done ? 'done' : ''}" aria-pressed="${l.done ? 'true' : 'false'}" title="Tap to quick toggle Set ${l.set}">
+            <span aria-hidden="true">${l.done ? '✓' : '○'}</span>
             <span>S${l.set}: ${weightStr}×${repStr}</span>
           </button>
         `;
@@ -178,25 +192,26 @@ export function renderActiveSession() {
 
       const editControlsHtml = isSessionEditMode ? `
         <div class="ex-edit-controls" onclick="event.stopPropagation()">
-          <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--mocha);cursor:pointer;">
-            <input type="checkbox" ${isSelectedDel ? 'checked' : ''} onchange="toggleExerciseDeleteSelect('${ex.id}')" style="width:18px;height:18px;accent-color:var(--danger);">
+          <label class="ex-select-lbl">
+            <input type="checkbox" ${isSelectedDel ? 'checked' : ''} onchange="toggleExerciseDeleteSelect('${ex.id}')" class="check-input">
             <span>Select</span>
           </label>
           <div class="ex-edit-btns">
-            <button type="button" onclick="moveExerciseInSession('${ex.id}', -1)" class="mini-ctrl-btn" ${idx === 0 ? 'disabled' : ''} title="Move up">▲</button>
-            <button type="button" onclick="moveExerciseInSession('${ex.id}', 1)" class="mini-ctrl-btn" ${idx === totalEx - 1 ? 'disabled' : ''} title="Move down">▼</button>
-            <button type="button" onclick="openAddExerciseModal(false, 'LIBRARY', '${ex.id}')" class="mini-ctrl-btn">🔄 Swap</button>
-            <button type="button" onclick="quickDeleteExercise('${ex.id}')" class="mini-ctrl-btn danger ${isQuickArmed ? 'armed' : ''}">${isQuickArmed ? 'Confirm?' : '🗑 Delete'}</button>
+            <button type="button" onclick="moveExerciseInSession('${ex.id}', -1)" class="mini-ctrl-btn" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${icon('arrowUp', 14)}</button>
+            <button type="button" onclick="moveExerciseInSession('${ex.id}', 1)" class="mini-ctrl-btn" ${idx === totalEx - 1 ? 'disabled' : ''} aria-label="Move down">${icon('arrowDown', 14)}</button>
+            <button type="button" onclick="openAddExerciseModal(false, 'LIBRARY', '${ex.id}')" class="mini-ctrl-btn">${icon('swap', 13)}<span>Swap</span></button>
+            <button type="button" onclick="quickDeleteExercise('${ex.id}')" class="mini-ctrl-btn danger ${isQuickArmed ? 'armed' : ''}">${isQuickArmed ? 'Confirm?' : `${icon('trash', 13)}<span>Delete</span>`}</button>
           </div>
         </div>
       ` : '';
 
       const cardClick = isSessionEditMode ? `toggleExerciseDeleteSelect('${ex.id}')` : `openSetLoggerModal('${ex.id}')`;
+      const cardKeydown = `if(event.key==='Enter'||event.key===' '){event.preventDefault();${cardClick}}`;
 
       return `
-        <article onclick="${cardClick}" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
+        <article onclick="${cardClick}" onkeydown="${cardKeydown}" role="button" tabindex="0" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
           <div class="ex-top">
-            <div class="min-w-0" style="flex:1;">
+            <div class="min-w-0 ex-top-main">
               <div class="tag-row">
                 <span class="ex-idx">#${idx + 1}</span>
                 <span class="tag">${escapeHtml(ex.target)}</span>
@@ -213,12 +228,12 @@ export function renderActiveSession() {
             </div>
           </div>
           ${quickSetPillsHtml ? `<div class="quick-sets-row">${quickSetPillsHtml}</div>` : ''}
-          ${ex.note && !isSessionEditMode ? `<div class="ex-note-box"><strong>Note:</strong> ${escapeHtml(ex.note)}</div>` : ''}
-          ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">✍️ ${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</div>` : ''}
+          ${ex.note && !isSessionEditMode ? `<div class="ex-note-box"><strong class="note-strong">Note:</strong> ${escapeHtml(ex.note)}</div>` : ''}
+          ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">${icon('note', 13)}<span>${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</span></div>` : ''}
           ${isSessionEditMode ? editControlsHtml : `
             <div class="ex-footer-row">
-              <span style="font-size:11px;font-weight:700;color:var(--cocoa);">${ex.libCode ? '📘 Cues inside' : 'Tap to log sets'}</span>
-              <span class="edit-link-hint">Log sets / RPE →</span>
+              <span class="ex-footer-hint">${ex.libCode ? `${icon('book', 13)}<span>Cues inside</span>` : 'Tap to log sets'}</span>
+              <span class="edit-link-hint"><span>Log sets / RPE</span>${icon('chevronRight', 13)}</span>
             </div>
           `}
         </article>
@@ -228,16 +243,11 @@ export function renderActiveSession() {
 
   document.getElementById('cardioTextLabel').textContent = session.cardio || '10 min post-workout stretching';
   const cardioBtn = document.getElementById('cardioToggleBtn');
-  if (session.cardioDone) {
-    cardioBtn.textContent = '✓ Done';
-    cardioBtn.style.background = 'var(--sage)';
-    cardioBtn.style.borderColor = 'var(--sage)';
-    cardioBtn.style.color = '#FFFFFF';
-  } else {
-    cardioBtn.textContent = 'Complete';
-    cardioBtn.style.background = 'var(--glazed)';
-    cardioBtn.style.borderColor = 'var(--honey)';
-    cardioBtn.style.color = 'var(--mocha)';
+  if (cardioBtn) {
+    const isDone = !!session.cardioDone;
+    cardioBtn.classList.toggle('is-done', isDone);
+    cardioBtn.setAttribute('aria-pressed', isDone ? 'true' : 'false');
+    cardioBtn.innerHTML = isDone ? `${icon('check', 14)}<span>Done</span>` : 'Complete';
   }
 }
 
@@ -372,11 +382,11 @@ export function openSaturdayModal() {
   if (!week) return;
   const satShort = computeSaturdayDateShort(week);
   document.getElementById('saturdayModalSubtitle').textContent = `Add session for ${clientName()} • ${satShort} • ${week.blockName || 'Block 1'} Week ${week.weekNumber || 1}`;
-  document.getElementById('saturdayModal').classList.remove('hidden');
+  openModal('saturdayModal');
 }
 
 export function closeSaturdayModal() {
-  document.getElementById('saturdayModal').classList.add('hidden');
+  closeModal('saturdayModal');
 }
 
 export function createSaturdaySession(presetKey) {
@@ -498,6 +508,34 @@ function renderCueDetails(ex) {
   }
 }
 
+function updateLoggerLiveE1rm(exName) {
+  const badge = document.getElementById('loggerLiveE1rm');
+  if (!badge) return;
+  const liftKey = detectMainLiftKey(exName || tempSetLogs._exName);
+  if (!liftKey) {
+    badge.classList.add('hidden');
+    return;
+  }
+  let best = 0;
+  tempSetLogs.forEach((l) => {
+    const load = Number(l.load) || 0;
+    const reps = Math.round(Number(l.reps) || 0);
+    const rpe = Math.round((Number(l.rpe) || 8) * 2) / 2;
+    if (load > 0 && reps >= 1 && reps <= 12 && rpe >= 5) {
+      const row = RPE_MATRIX[String(rpe)] || RPE_MATRIX['8'];
+      const pct = row[reps - 1] || 0.8;
+      const est = Math.round((load / pct) * 10) / 10;
+      if (est > best) best = est;
+    }
+  });
+  if (best > 0) {
+    badge.textContent = `Est. 1RM: ${best} kg`;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
 export function openSetLoggerModal(exId) {
   const session = getCurrentSession();
   if (!session) return;
@@ -512,6 +550,7 @@ export function openSetLoggerModal(exId) {
 
   tempSetLogs = structuredClone(ex.logs || makeLogs(ex.sets, ex.load, ex.reps, 8.0));
   tempSetLogs._plusSet = !!ex.plusSet;
+  tempSetLogs._exName = ex.name;
 
   document.getElementById('loggerTargetBadge').textContent = ex.target;
   document.getElementById('loggerPlusBadge').classList.toggle('hidden', !ex.plusSet);
@@ -536,71 +575,75 @@ export function openSetLoggerModal(exId) {
   }).catch(() => {});
 
   renderLoggerSetRows();
-  document.getElementById('setLoggerModal').classList.remove('hidden');
+  openModal('setLoggerModal');
 }
 
 export function closeSetLoggerModal() {
-  document.getElementById('setLoggerModal').classList.add('hidden');
+  closeModal('setLoggerModal');
   activeLoggerExerciseId = null;
   deleteArmedUntil = 0;
 }
 
 export function setLoggerLoadStep(step) {
   loggerLoadStep = step;
-  document.getElementById('stepOpt2_5').classList.toggle('active', step === 2.5);
-  document.getElementById('stepOpt1_0').classList.toggle('active', step === 1);
-  document.getElementById('stepOpt0_5').classList.toggle('active', step === 0.5);
+  const map = [['stepOpt2_5', 2.5], ['stepOpt1_0', 1], ['stepOpt0_5', 0.5]];
+  map.forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('active', step === val);
+    el.setAttribute('aria-pressed', step === val ? 'true' : 'false');
+  });
 }
 
 export function renderLoggerSetRows() {
   const container = document.getElementById('loggerSetRows');
   const showPlusOnLast = !!tempSetLogs._plusSet;
-  document.getElementById('removeSetBtn').disabled = tempSetLogs.length <= 1;
-  document.getElementById('removeSetBtn').style.opacity = tempSetLogs.length <= 1 ? '0.45' : '1';
+  const removeBtn = document.getElementById('removeSetBtn');
+  if (removeBtn) removeBtn.disabled = tempSetLogs.length <= 1;
 
   container.innerHTML = tempSetLogs.map((log, idx) => {
     const isLast = idx === tempSetLogs.length - 1;
     return `
       <div class="set-row-box ${log.done ? 'done' : ''}">
         <div class="card-header-row">
-          <span class="mono" style="font-size:12px;font-weight:800;color:var(--mocha);">
+          <span class="mono set-row-title">
             Set ${log.set} ${isLast && showPlusOnLast ? '(Final Set +)' : ''}
           </span>
-          <button type="button" onclick="toggleTempSetDone(${idx})" style="padding:5px 11px;border-radius:999px;font-size:11px;font-weight:800;${
-            log.done ? 'background:var(--sage);color:#FFFFFF;' : 'background:#FFFFFF;border:1px solid var(--honey);color:var(--mocha);'
-          }">
-            ${log.done ? '✓ Done' : 'Mark Done'}
+          <button type="button" onclick="toggleTempSetDone(${idx})" class="set-done-btn ${log.done ? 'is-done' : ''}" aria-pressed="${log.done ? 'true' : 'false'}">
+            ${log.done ? `${icon('check', 13)}<span>Done</span>` : 'Mark Done'}
           </button>
         </div>
         <div class="set-inputs-grid">
           <div class="stepper-card">
             <span class="stepper-label">Load (kg)</span>
             <div class="stepper-row">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${-loggerLoadStep})" class="step-btn">-</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${-loggerLoadStep})" class="step-btn" aria-label="Decrease Set ${log.set} load">−</button>
               <input type="text" inputmode="decimal" value="${log.load}" onchange="setTempSetDirect(${idx}, 'load', this.value)" class="step-num-input" aria-label="Set ${log.set} load">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${loggerLoadStep})" class="step-btn">+</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'load', ${loggerLoadStep})" class="step-btn" aria-label="Increase Set ${log.set} load">+</button>
             </div>
           </div>
           <div class="stepper-card">
             <span class="stepper-label">Reps</span>
             <div class="stepper-row">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', -1)" class="step-btn">-</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', -1)" class="step-btn" aria-label="Decrease Set ${log.set} reps">−</button>
               <input type="text" inputmode="numeric" value="${log.reps}" onchange="setTempSetDirect(${idx}, 'reps', this.value)" class="step-num-input" aria-label="Set ${log.set} reps">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', 1)" class="step-btn">+</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'reps', 1)" class="step-btn" aria-label="Increase Set ${log.set} reps">+</button>
             </div>
           </div>
           <div class="stepper-card">
             <span class="stepper-label">RPE</span>
             <div class="stepper-row">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', -0.5)" class="step-btn">-</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', -0.5)" class="step-btn" aria-label="Decrease Set ${log.set} RPE">−</button>
               <input type="text" inputmode="decimal" value="${log.rpe}" onchange="setTempSetDirect(${idx}, 'rpe', this.value)" class="step-num-input" aria-label="Set ${log.set} RPE">
-              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', 0.5)" class="step-btn">+</button>
+              <button type="button" onclick="adjustTempSetValue(${idx}, 'rpe', 0.5)" class="step-btn" aria-label="Increase Set ${log.set} RPE">+</button>
             </div>
           </div>
         </div>
       </div>
     `;
   }).join('');
+
+  updateLoggerLiveE1rm();
 }
 
 export function setTempSetDirect(idx, field, rawVal) {
