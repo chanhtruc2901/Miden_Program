@@ -1,9 +1,9 @@
 /**
- * Sync & Settings modal (100% English):
+ * Sync & Settings modal (100% English • Pure Supabase Cloud + IndexedDB + JSON Backup):
  * - Primary: Supabase Cloud Sync (URL, Anon Key, x-mitrack-token) + 1-tap Copy / Paste Config
- * - Secondary Tools: Google Sheets Bridge (Smart Scanner Import, Refresh Library V3, Export Report w/ Meal_Plan)
  * - Multi-client Switcher / Add / Edit / Delete
  * - Local Device Unified JSON Backup / Restore (v9 bundle + legacy v8 compatibility)
+ * - App Version badge & 1-tap cache refresh (`Update App`)
  */
 import * as idbStore from '../../storage/idbStore.js';
 import {
@@ -12,17 +12,6 @@ import {
   decodeShareConfig,
   testConnection
 } from '../../services/supabaseClient.js';
-import {
-  DEFAULT_WEB_APP_URL,
-  pullFromSheet,
-  exportReportToSheet
-} from '../../services/sheetsBridge.js';
-import {
-  sanitizeWeeksData,
-  mergeCompletedLogs,
-  mergeE1RMHistory,
-  recomputeAllAnchorStats
-} from '../../services/syncEngine.js';
 import {
   defaultAnchorsForNewClient,
   buildBlankProgramState,
@@ -35,12 +24,8 @@ import {
   escapeHtml,
   clientName,
   makeClientId,
-  loadSheetConfigFor,
-  saveSheetConfigFor,
   loadClientStateFor,
   finalizeLoadedState,
-  snapshotActiveNav,
-  resolveNavAfterWeeksReplace,
   persistNavState,
   saveStateLocal,
   showToast,
@@ -48,18 +33,14 @@ import {
 } from '../../state/appContext.js';
 import { resetWorkoutEditState } from '../workout/workoutView.js';
 import {
-  refreshRemoteLibraryInBackground,
   populateExerciseDatalist,
   updateLibraryCountsUI
 } from '../planner/plannerView.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { syncThemeToggleUI } from '../../ui/theme.js';
 
-export const APP_VERSION = 'v9.2';
+export const APP_VERSION = 'v9.3';
 
-let scannedWeeksDraft = null;
-let scannedAnchorsDraft = null;
-let scannedHistoryDraft = [];
 let editingClientId = null;
 let deleteClientArmedUntil = 0;
 
@@ -165,21 +146,15 @@ export function openSheetSyncModal() {
   document.getElementById('supaTokenInput').value = supaCfg.token || '';
   document.getElementById('supaAutoSyncCheckbox').checked = supaCfg.autoSync !== false;
 
-  document.getElementById('sheetWebAppUrl').value = ctx.sheetConfig?.webAppUrl || '';
-  document.getElementById('sheetProgramTab').value = ctx.sheetConfig?.programTab || '';
-  document.getElementById('sheetTargetTab').value = ctx.sheetConfig?.targetTab || '';
   document.getElementById('pasteConfigBox')?.classList.add('hidden');
-  document.getElementById('pasteConfigInput').value = '';
+  const pasteInput = document.getElementById('pasteConfigInput');
+  if (pasteInput) pasteInput.value = '';
 
   const clientEl = document.getElementById('syncModalClientText');
   if (clientEl) clientEl.textContent = `Active Profile: ${clientName()}`;
-  const scannerEl = document.getElementById('smartScannerTitle');
-  if (scannerEl) {
-    const tabName = ctx.sheetConfig?.programTab || (ctx.activeClientId === DEFAULT_CLIENT_ID ? 'Macro 3 - 2026' : 'Enter program tab name');
-    scannerEl.textContent = `Scan Program ("${tabName}")`;
-  }
   const verEl = document.getElementById('appVersionBadge');
   if (verEl) verEl.textContent = `MiTrack ${APP_VERSION}`;
+
   updateSyncStatusUI();
   syncThemeToggleUI();
   openModal('sheetSyncModal');
@@ -310,255 +285,6 @@ export async function triggerSyncNow(notifyUser = true) {
   return false;
 }
 
-export async function saveSyncSettings() {
-  const rawUrl = document.getElementById('sheetWebAppUrl').value.trim();
-  const resolvedUrl = ctx.activeClientId === DEFAULT_CLIENT_ID ? (rawUrl || DEFAULT_WEB_APP_URL) : rawUrl;
-  const cfg = {
-    webAppUrl: resolvedUrl,
-    programTab: document.getElementById('sheetProgramTab').value.trim(),
-    targetTab: document.getElementById('sheetTargetTab').value.trim()
-  };
-  await saveSheetConfigFor(cfg, ctx.activeClientId);
-  const scannerEl = document.getElementById('smartScannerTitle');
-  if (scannerEl) scannerEl.textContent = `Scan Program ("${cfg.programTab || 'Macro 3 - 2026'}")`;
-  showToast('Saved Google Sheets bridge settings');
-}
-
-function buildFlatWorkoutLogs(stateObj = ctx.appState, nameStr = clientName()) {
-  const rows = [];
-  (stateObj.weeks || []).forEach((w) => {
-    (w.sessions || []).forEach((s) => {
-      (s.exercises || []).forEach((ex) => {
-        (ex.logs || []).forEach((l) => {
-          if (l.done) {
-            rows.push({
-              week: w.label,
-              day: s.dayShort,
-              sessionTitle: s.title,
-              exercise: ex.name,
-              target: ex.target,
-              set: l.set,
-              load: l.load,
-              unit: ex.unit,
-              reps: l.reps,
-              rpe: l.rpe,
-              addedByMi: ex.addedByMi ? `Added by ${nameStr}` : 'Coach',
-              note: ex.traineeNote || ex.note || ''
-            });
-          }
-        });
-      });
-    });
-  });
-  return rows;
-}
-
-export async function refreshLibraryFromSheetBtn() {
-  if (!ctx.sheetConfig?.webAppUrl) {
-    showToast('Enter Google Apps Script Web App URL first');
-    return;
-  }
-  showToast('Refreshing exercise library from Google Sheet...');
-  const res = await refreshRemoteLibraryInBackground('');
-  if (res.ok) showToast(`✅ Library updated (${res.count} exercises)!`);
-  else showToast('⚠️ Could not reach exercise library on Google Sheet');
-}
-
-export async function exportReportToSheetBtn() {
-  if (!ctx.sheetConfig?.webAppUrl) {
-    showToast('Enter Google Apps Script Web App URL first');
-    return;
-  }
-  try {
-    showToast('Exporting Workout & Meal Plan report to Sheet...');
-    const plan = nutritionEngine.getDailyPlan(ctx.activeClientId);
-    const tabName = ctx.activeClientId === DEFAULT_CLIENT_ID ? 'Meal_Plan' : `Meal_Plan - ${clientName()}`;
-    const mealPlanCells = nutritionEngine.buildMealPlanSheetCells(
-      tabName, clientName(), plan.config, plan.bodyMetrics, plan.targets, plan.autoPortions, plan.rawMeals
-    );
-    const resp = await exportReportToSheet({
-      webAppUrl: ctx.sheetConfig.webAppUrl,
-      clientId: ctx.activeClientId,
-      clientName: clientName(),
-      appState: ctx.appState,
-      flatLogs: buildFlatWorkoutLogs(),
-      mealPlanCells,
-      nutritionConfig: plan.config,
-      nutritionLogs: idbStore.getNutritionLogs(ctx.activeClientId)
-    });
-    if (resp && resp.status === 'error') showToast(`⚠️ ${resp.message || 'Export error'}`);
-    else showToast('✅ Exported Workout Logs & Meal Plan to Google Sheet!');
-  } catch {
-    showToast('⚠️ Could not export report to Google Sheet');
-  }
-}
-
-export async function openSmartScanPreview() {
-  if (!ctx.sheetConfig?.webAppUrl) {
-    showToast('No Web App URL configured');
-    return;
-  }
-  if (ctx.activeClientId !== DEFAULT_CLIENT_ID && !ctx.sheetConfig.programTab) {
-    showToast(`⚠️ Enter ${clientName()}'s Program Tab and Save first`);
-    return;
-  }
-  const tabLabel = ctx.sheetConfig.programTab || 'Macro 3 - 2026';
-  try {
-    showToast(`Scanning tab "${tabLabel}"...`);
-    const result = await pullFromSheet({
-      webAppUrl: ctx.sheetConfig.webAppUrl,
-      clientId: ctx.activeClientId,
-      defaultClientId: DEFAULT_CLIENT_ID,
-      source: 'macro_sheet',
-      programTab: ctx.sheetConfig.programTab,
-      targetTab: ctx.sheetConfig.targetTab
-    });
-    if (result.status === 'ok' && Array.isArray(result.macroWeeks) && result.macroWeeks.length > 0) {
-      const cleanWeeks = sanitizeWeeksData(result.macroWeeks);
-      cleanWeeks.forEach((w) => w.sessions.forEach((s) => s.exercises.forEach((ex) => { ex._selected = true; })));
-      scannedWeeksDraft = cleanWeeks;
-      scannedAnchorsDraft = result.scannedAnchors || null;
-      scannedHistoryDraft = Array.isArray(result.e1rmHistory) ? result.e1rmHistory : [];
-
-      const totalEx = cleanWeeks.reduce((acc, w) => acc + w.sessions.reduce((a2, s) => a2 + s.exercises.length, 0), 0);
-      document.getElementById('scanSummaryText').textContent = `Filtered ${cleanWeeks.length} weeks • ${totalEx} valid exercises`;
-      renderSmartScanPreviewList();
-      document.getElementById('smartScanPreviewBox').classList.remove('hidden');
-      showToast('✅ Scan complete! Tap Apply to import.');
-    } else {
-      showToast(`⚠️ No valid exercises found in tab "${tabLabel}"`);
-    }
-  } catch {
-    showToast(`⚠️ Connection error while scanning "${tabLabel}"`);
-  }
-}
-
-function renderSmartScanPreviewList() {
-  if (!scannedWeeksDraft) return;
-  const targetLabel = ctx.sheetConfig?.targetTab || (ctx.activeClientId === DEFAULT_CLIENT_ID ? 'Target load MIDEN' : 'Target load');
-  const anchorHtml = scannedAnchorsDraft ? `
-    <div class="scan-anchor-box">
-      <strong class="note-strong">Anchor 1RM (${escapeHtml(targetLabel)}):</strong>
-      <div style="margin-top:2px;">${Object.keys(scannedAnchorsDraft).map((k) => `${k}: <b>${scannedAnchorsDraft[k].anchor}kg</b>`).join(' • ')}</div>
-    </div>
-  ` : '';
-
-  document.getElementById('scanPreviewList').innerHTML = anchorHtml + scannedWeeksDraft.map((w, wIdx) => `
-    <div class="scan-week-card stack-sm">
-      <div class="card-header-row">
-        <span class="settings-card-title">${escapeHtml(w.label)}</span>
-        <span class="mono" style="font-size:11px;color:var(--text-secondary);flex-shrink:0;">${w.sessions.length} sessions</span>
-      </div>
-      ${w.sessions.map((s, sIdx) => `
-        <div class="scan-session-block">
-          <div class="scan-session-title">${escapeHtml(s.dayShort)} — ${escapeHtml(s.title)}</div>
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            ${s.exercises.map((ex, eIdx) => `
-              <label class="scan-ex-row ${ex._selected ? '' : 'is-unselected'}">
-                <span style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <input type="checkbox" ${ex._selected ? 'checked' : ''} onchange="toggleScannedExercise(${wIdx},${sIdx},${eIdx})" class="check-input-sm">
-                  <span class="truncate" style="font-weight:700;color:var(--text-primary);">${escapeHtml(ex.name)}</span>
-                </span>
-                <span class="mono" style="font-weight:700;color:var(--text-secondary);flex-shrink:0;">${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} @ ${ex.unit === 'BW' ? 'BW' : `${ex.load}kg`}</span>
-              </label>
-            `).join('')}
-          </div>
-        </div>
-      `).join('')}
-    </div>
-  `).join('');
-}
-
-export function toggleScannedExercise(wIdx, sIdx, eIdx) {
-  const ex = scannedWeeksDraft?.[wIdx]?.sessions?.[sIdx]?.exercises?.[eIdx];
-  if (ex) {
-    ex._selected = !ex._selected;
-    renderSmartScanPreviewList();
-  }
-}
-
-export function toggleAllScannedExercises(checked) {
-  if (!scannedWeeksDraft) return;
-  scannedWeeksDraft.forEach((w) => w.sessions.forEach((s) => s.exercises.forEach((ex) => { ex._selected = !!checked; })));
-  renderSmartScanPreviewList();
-}
-
-export async function applyScannedWeeks() {
-  if (!scannedWeeksDraft || scannedWeeksDraft.length === 0) return;
-  const prevNav = snapshotActiveNav();
-  const filteredWeeks = [];
-  scannedWeeksDraft.forEach((w) => {
-    const sessions = [];
-    w.sessions.forEach((s) => {
-      const selectedEx = s.exercises.filter((ex) => ex._selected).map((ex) => {
-        const cp = { ...ex };
-        delete cp._selected;
-        return cp;
-      });
-      if (selectedEx.length > 0) sessions.push({ ...s, exercises: selectedEx, updatedAtMs: Date.now() });
-    });
-    if (sessions.length > 0) filteredWeeks.push({ ...w, sessions });
-  });
-
-  if (filteredWeeks.length === 0) {
-    showToast('⚠️ Select at least one exercise to apply');
-    return;
-  }
-
-  const preserveLogs = document.getElementById('preserveLogsCheckbox').checked;
-  const prevWeeks = structuredClone(ctx.appState.weeks || []);
-  const nextWeeks = preserveLogs ? mergeCompletedLogs(filteredWeeks, prevWeeks) : filteredWeeks;
-  ctx.appState.weeks = nextWeeks;
-  resolveNavAfterWeeksReplace(ctx.appState, prevNav);
-
-  const activeKeys = new Set();
-  nextWeeks.forEach((w) => {
-    (w.sessions || []).forEach((s) => activeKeys.add(`${w.id}::${s.id}`));
-  });
-
-  if (scannedAnchorsDraft) {
-    Object.keys(scannedAnchorsDraft).forEach((lift) => {
-      if (ctx.appState.anchors[lift] && scannedAnchorsDraft[lift].anchor) {
-        ctx.appState.anchors[lift].anchor = scannedAnchorsDraft[lift].anchor;
-        ctx.appState.anchors[lift].updatedAtMs = Date.now();
-      }
-    });
-  }
-  if (scannedHistoryDraft.length > 0) {
-    ctx.appState.e1rmHistory = mergeE1RMHistory(ctx.appState.e1rmHistory, scannedHistoryDraft, { includeDeleted: true });
-  }
-  recomputeAllAnchorStats(ctx.appState);
-  persistNavState(true);
-  saveStateLocal(true);
-  if (ctx.syncEngine) {
-    const now = Date.now();
-    for (const oldW of prevWeeks) {
-      for (const oldS of (oldW.sessions || [])) {
-        if (oldS.deletedAtMs) continue;
-        const key = `${oldW.id}::${oldS.id}`;
-        if (!activeKeys.has(key)) {
-          await ctx.syncEngine.queueDelta('session', key, ctx.activeClientId, {
-            week: { id: oldW.id, weekNumber: oldW.weekNumber, label: oldW.label, blockName: oldW.blockName },
-            session: { ...oldS, deletedAtMs: now, updatedAtMs: now },
-            updatedAtMs: now
-          });
-        }
-      }
-    }
-    await ctx.syncEngine.queueFullClientSnapshot(
-      ctx.activeClientId, clientName(), ctx.appState,
-      nutritionEngine.loadConfig(ctx.activeClientId),
-      idbStore.getNutritionLogs(ctx.activeClientId),
-      idbStore.getCustomExercises(true)
-    );
-    ctx.syncEngine.scheduleSync(500);
-  }
-  document.getElementById('smartScanPreviewBox').classList.add('hidden');
-  closeSheetSyncModal();
-  triggerRenderAll();
-  showToast(`🎉 Applied ${ctx.appState.weeks.length} weeks to MiTrack!`);
-}
-
 export function exportBackupJson() {
   const bundle = {
     schemaVersion: 9,
@@ -643,20 +369,17 @@ export async function forceRefreshApp() {
 }
 
 // Multi-Client Modal Management
-function getClientSyncModeLabel(clientId) {
-  const supaReady = isConfigured(idbStore.getSupabaseConfig());
-  if (supaReady) return 'Supabase Cloud';
-  const cfg = clientId === ctx.activeClientId ? ctx.sheetConfig : loadSheetConfigFor(clientId);
-  return cfg?.webAppUrl ? 'Sheet Bridge (Local)' : 'Device Only';
+function getClientSyncModeLabel() {
+  return isConfigured(idbStore.getSupabaseConfig()) ? 'Supabase Cloud' : 'Device Only';
 }
 
 export function renderClientList() {
   const box = document.getElementById('clientListBox');
   if (!box) return;
+  const modeLabel = getClientSyncModeLabel();
   box.innerHTML = ctx.clientRegistry.clients.map((c) => {
     const isActive = c.id === ctx.activeClientId;
     const initial = escapeHtml(String(c.name || 'C').trim().charAt(0).toUpperCase());
-    const modeLabel = getClientSyncModeLabel(c.id);
     const progLabel = c.programLabel ? `${escapeHtml(c.programLabel)} • ` : '';
     return `
       <div class="client-row ${isActive ? 'active' : ''}">
@@ -697,15 +420,9 @@ export function openClientForm(clientId) {
   if (editingClientId) {
     const client = ctx.clientRegistry.clients.find((c) => c.id === editingClientId);
     if (!client) return;
-    const cfg = editingClientId === ctx.activeClientId ? ctx.sheetConfig : loadSheetConfigFor(editingClientId);
-    const mode = !cfg.webAppUrl ? 'LOCAL' : (cfg.webAppUrl === DEFAULT_WEB_APP_URL ? 'SHARED' : 'OWN');
     titleEl.textContent = `Edit: ${client.name}`;
     document.getElementById('clientNameInput').value = client.name || '';
     document.getElementById('clientProgramLabelInput').value = client.programLabel || '';
-    document.getElementById('clientSheetMode').value = mode;
-    document.getElementById('clientWebAppUrlInput').value = mode === 'OWN' ? (cfg.webAppUrl || '') : '';
-    document.getElementById('clientProgramTabInput').value = cfg.programTab || '';
-    document.getElementById('clientTargetTabInput').value = cfg.targetTab || '';
     newFields.classList.add('hidden');
     if (editingClientId !== DEFAULT_CLIENT_ID) {
       delBtn.classList.remove('hidden');
@@ -720,10 +437,6 @@ export function openClientForm(clientId) {
     document.getElementById('clientProgramSource').value = 'BLANK';
     document.getElementById('clientSessionsPerWeek').value = '3';
     document.getElementById('clientWeekCount').value = '4';
-    document.getElementById('clientSheetMode').value = 'SHARED';
-    document.getElementById('clientWebAppUrlInput').value = '';
-    document.getElementById('clientProgramTabInput').value = '';
-    document.getElementById('clientTargetTabInput').value = '';
     newFields.classList.remove('hidden');
     delBtn.classList.add('hidden');
   }
@@ -740,22 +453,10 @@ export function closeClientForm() {
 export function updateClientFormVisibility() {
   const isAdding = !editingClientId;
   const srcEl = document.getElementById('clientProgramSource');
-  const modeEl = document.getElementById('clientSheetMode');
   const blankEl = document.getElementById('clientBlankFields');
-  const ownUrlEl = document.getElementById('clientOwnUrlField');
-  const tabEl = document.getElementById('clientTabFields');
-  const hintEl = document.getElementById('clientSheetHint');
-
-  if (isAdding && srcEl.value === 'SHEET' && modeEl.value === 'LOCAL') modeEl.value = 'SHARED';
-  const mode = modeEl.value;
-  blankEl.classList.toggle('hidden', !(isAdding && srcEl.value === 'BLANK'));
-  ownUrlEl.classList.toggle('hidden', mode !== 'OWN');
-  tabEl.classList.toggle('hidden', mode === 'LOCAL');
-  hintEl.textContent = mode === 'LOCAL'
-    ? 'Data syncs via Supabase when paired, or stays local.'
-    : (mode === 'OWN'
-      ? 'Paste the Web App URL for this client\'s dedicated Google Sheet bridge.'
-      : 'Uses the shared Google Sheet bridge strictly for optional import/export.');
+  if (blankEl && srcEl) {
+    blankEl.classList.toggle('hidden', !(isAdding && srcEl.value === 'BLANK'));
+  }
 }
 
 export async function saveClientForm() {
@@ -765,16 +466,6 @@ export async function saveClientForm() {
     return;
   }
   const programLabel = document.getElementById('clientProgramLabelInput').value.trim() || 'Program';
-  const mode = document.getElementById('clientSheetMode').value;
-  const customUrl = document.getElementById('clientWebAppUrlInput').value.trim();
-  const programTab = document.getElementById('clientProgramTabInput').value.trim();
-  const targetTab = document.getElementById('clientTargetTabInput').value.trim();
-
-  if (mode === 'OWN' && !/^https:\/\/.+/i.test(customUrl)) {
-    showToast('Enter a valid https:// Web App URL');
-    return;
-  }
-  const resolvedUrl = mode === 'LOCAL' ? '' : (mode === 'SHARED' ? DEFAULT_WEB_APP_URL : customUrl);
 
   if (editingClientId) {
     const target = ctx.clientRegistry.clients.find((c) => c.id === editingClientId);
@@ -782,7 +473,6 @@ export async function saveClientForm() {
     target.name = name;
     target.programLabel = programLabel;
     await idbStore.saveClientRegistry(ctx.clientRegistry);
-    await saveSheetConfigFor({ webAppUrl: resolvedUrl, programTab, targetTab }, editingClientId);
     closeClientForm();
     renderClientList();
     triggerRenderAll();
@@ -817,13 +507,8 @@ export async function saveClientForm() {
     });
   }
   await idbStore.saveState(newId, initState);
-  await saveSheetConfigFor({ webAppUrl: resolvedUrl, programTab, targetTab }, newId);
   closeClientForm();
-  await switchClient(newId, { skipSync: source === 'SHEET' });
-  if (source === 'SHEET') {
-    openSheetSyncModal();
-    if (programTab) openSmartScanPreview();
-  }
+  await switchClient(newId);
 }
 
 export async function handleDeleteClientClick() {
@@ -844,7 +529,6 @@ export async function handleDeleteClientClick() {
     ctx.activeClientId = DEFAULT_CLIENT_ID;
     ctx.clientRegistry.activeClientId = DEFAULT_CLIENT_ID;
     ctx.appState = loadClientStateFor(DEFAULT_CLIENT_ID);
-    ctx.sheetConfig = loadSheetConfigFor(DEFAULT_CLIENT_ID);
   }
   ctx.clientRegistry.clients = ctx.clientRegistry.clients.filter((c) => c.id !== victimId);
   await idbStore.saveClientRegistry(ctx.clientRegistry);
@@ -860,17 +544,12 @@ export async function switchClient(targetId, opts = {}) {
     closeClientModal();
     return;
   }
-  scannedWeeksDraft = null;
-  scannedAnchorsDraft = null;
-  scannedHistoryDraft = [];
   resetWorkoutEditState();
-  document.getElementById('smartScanPreviewBox')?.classList.add('hidden');
 
   ctx.activeClientId = targetId;
   ctx.clientRegistry.activeClientId = targetId;
   await idbStore.saveClientRegistry(ctx.clientRegistry);
   ctx.appState = loadClientStateFor(targetId);
-  ctx.sheetConfig = loadSheetConfigFor(targetId);
   persistNavState(true);
   closeClientModal();
   triggerRenderAll();

@@ -27,7 +27,17 @@ import {
   showToast,
   triggerRenderAll
 } from '../../state/appContext.js';
-import { softDeleteE1RMEntry } from '../workout/workoutView.js';
+import {
+  softDeleteE1RMEntry,
+  handleReorderSessionFromUI,
+  handleMoveSessionToWeekday
+} from '../workout/workoutView.js';
+import {
+  getAdjacentWeek,
+  isSessionCompleted,
+  propagateSessionStructureToNextWeek,
+  buildClonedWeekFromBestLogged
+} from '../../services/programAdaptation.js';
 import {
   HIGH_FATIGUE_SESSION_SETS,
   PROFILE_META,
@@ -493,10 +503,22 @@ export function renderCoachStudio() {
           `;
         }).join('');
 
+      const isLocked = isSessionCompleted(s);
+      const dayOrderNum = Math.max(1, Math.min(7, Number(s.dayOrder) || (sIdx + 1)));
+      const weekdayOpts = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((lbl, i) => {
+        const ord = i + 1;
+        const occ = (week.sessions || []).find((cand) => Number(cand.dayOrder) === ord && cand.id !== s.id);
+        const occLocked = occ ? isSessionCompleted(occ) : false;
+        const suffix = ord === dayOrderNum ? '' : (occLocked ? ' (Done)' : (occ ? ' (Swap)' : ''));
+        return `<option value="${ord}" ${ord === dayOrderNum ? 'selected' : ''} ${occLocked && ord !== dayOrderNum ? 'disabled' : ''}>${lbl}${suffix}</option>`;
+      }).join('');
+
       return `
-        <article class="studio-day-card ${isSelected ? 'is-active-day' : ''} ${isFatigue ? 'is-fatigue-day' : ''}" data-studio-day-card="1" data-session-idx="${sIdx}" onclick="studioSelectDay(${sIdx})">
+        <article class="studio-day-card ${isSelected ? 'is-active-day' : ''} ${isFatigue ? 'is-fatigue-day' : ''} ${isLocked ? 'is-locked-day' : ''}" data-studio-day-card="1" data-session-idx="${sIdx}" data-day-locked="${isLocked ? '1' : '0'}" onclick="studioSelectDay(${sIdx})">
           <div class="studio-day-head">
             <div class="studio-day-meta-inputs" onclick="event.stopPropagation()">
+              <span class="studio-day-drag-handle ${isLocked ? 'is-locked' : ''}" title="${isLocked ? 'Completed session locked on date' : 'Drag to reorder session (dates stay fixed)'}" aria-hidden="true">${icon('grip', 14)}</span>
+              <select class="studio-select studio-weekday-move mono" aria-label="Move session to weekday" onchange="studioMoveDayToWeekday(${sIdx}, Number(this.value))" ${isLocked ? 'disabled' : ''}>${weekdayOpts}</select>
               <input type="text" class="studio-input studio-day-short-in mono" value="${escapeHtml(s.dayShort || '')}" oninput="studioUpdateDayField(${sIdx}, 'dayShort', this.value)" aria-label="Day label" />
               <input type="text" class="studio-input studio-day-title-in" value="${escapeHtml(s.title || '')}" oninput="studioUpdateDayField(${sIdx}, 'title', this.value)" aria-label="Session title" />
               <span id="studioDaySetBadge_${sIdx}" class="mono studio-day-sets-pill ${isFatigue ? 'is-fatigue' : ''}" title="${isFatigue ? `Over ${HIGH_FATIGUE_SESSION_SETS} working sets/session` : 'Working sets in session'}">${working} sets${mob > 0 ? ` · ${mob}m` : ''}</span>
@@ -514,6 +536,8 @@ export function renderCoachStudio() {
       `;
     }).join('');
 
+  const nextWeekObj = getAdjacentWeek(ctx.appState?.weeks, week.id, 1);
+
   root.innerHTML = `
     <div class="studio-toolbar">
       <div class="studio-toolbar-left">
@@ -525,13 +549,14 @@ export function renderCoachStudio() {
         <button type="button" class="studio-tool-btn" onclick="studioAddDay()">
           ${icon('plus', 14)}<span>Add Day</span>
         </button>
+        ${nextWeekObj ? `<button type="button" class="studio-tool-btn" onclick="handleApplyOrderToNextWeek()" title="Apply current day order to Week ${nextWeekObj.weekNumber || ''}">Order → W${nextWeekObj.weekNumber || ''}</button>` : ''}
       </div>
       <div class="studio-toolbar-right">
         <button id="studioUndoBtn" type="button" class="studio-tool-btn" onclick="studioUndo()" ${studioState.undoStack.length === 0 ? 'disabled' : ''}>
           ${icon('undo', 14)}<span>Undo <span class="studio-undo-count mono">${studioState.undoStack.length > 0 ? `(${studioState.undoStack.length})` : ''}</span></span>
         </button>
-        <button type="button" class="studio-tool-btn" onclick="studioCloneWeek('keep')" title="Clone week keeping loads">Clone (Keep)</button>
-        <button type="button" class="studio-tool-btn primary" onclick="studioCloneWeek('overload')" title="Clone week with +2.5kg progressive overload">+ Clone (+2.5kg)</button>
+        <button type="button" class="studio-tool-btn" onclick="studioCloneWeek('overload')" title="Clone week with +2.5kg progressive overload">+ Clone (+2.5kg)</button>
+        <button type="button" class="studio-tool-btn primary" onclick="studioCloneWeek('best')" title="Clone week from exact best logged sets">+ Clone (Best)</button>
         <button type="button" class="studio-tool-btn" onclick="triggerSyncNow(true)">${icon('refresh', 14)}<span>Sync Now</span></button>
       </div>
     </div>
@@ -564,7 +589,8 @@ export function renderCoachStudio() {
 
   attachStudioCrossDayDrag(root, {
     onMoveExercise: studioMoveExercise,
-    onDropLibraryItem: ({ libCode, toSessionIdx, toExIdx }) => studioQuickAddFromLibrary(libCode, toSessionIdx, toExIdx)
+    onDropLibraryItem: ({ libCode, toSessionIdx, toExIdx }) => studioQuickAddFromLibrary(libCode, toSessionIdx, toExIdx),
+    onReorderDay: studioReorderDay
   });
 
   if (!isBaseLibraryLoaded()) {
@@ -711,30 +737,24 @@ export function studioDeleteDay(sessionIdx) {
   showToast(`Deleted ${removed.dayShort} (Undo available)`);
 }
 
-export function studioCloneWeek(mode = 'overload') {
+export function studioReorderDay(fromIdx, toIdx, hitLockedOnly = false) {
+  handleReorderSessionFromUI(fromIdx, toIdx, hitLockedOnly);
+}
+
+export function studioMoveDayToWeekday(sessionIdx, targetDayOrder) {
+  handleMoveSessionToWeekday(targetDayOrder, sessionIdx);
+}
+
+function syncStudioNextWeekStructure(week, session) {
+  const res = propagateSessionStructureToNextWeek(ctx.appState?.weeks, week, session);
+  if (res.changed) queueSessionDelta(res.nextWeek, res.targetSession);
+  return res.changed;
+}
+
+export function studioCloneWeek(mode = 'best') {
   const current = getCurrentWeek();
   if (!current) return;
-  const now = Date.now();
-  const nextNum = (current.weekNumber || ctx.appState.weeks.length) + 1;
-  const overload = mode !== 'keep';
-  const cloned = structuredClone(current);
-  cloned.id = `WEEK_CLONE_${now}`;
-  cloned.weekNumber = nextNum;
-  cloned.label = `${cloned.blockName || 'Block 2'} • Week ${nextNum}${overload ? ' (Overload +2.5kg)' : ''}`;
-
-  cloned.sessions.forEach((s, sIdx) => {
-    s.id = `S_${now}_${sIdx}`;
-    s.cardioDone = false;
-    s.updatedAtMs = now;
-    s.deletedAtMs = null;
-    s.dateLabel = `${s.dayShort} • ${cloned.blockName || 'Block 2'} • Week ${nextNum}`;
-    s.exercises.forEach((ex, eIdx) => {
-      ex.id = `EX_${now}_${sIdx}_${eIdx}`;
-      ex.traineeNote = '';
-      if (overload && ex.unit === 'kg' && ex.load > 0) ex.load = Math.round((ex.load + 2.5) * 10) / 10;
-      ex.logs = makeLogs(ex.sets, ex.unit === 'BW' ? 0 : ex.load, ex.reps, ex.logs?.[0]?.rpe || 8.0);
-    });
-  });
+  const cloned = buildClonedWeekFromBestLogged(current, ctx.appState.weeks.length, mode === 'overload' ? 'overload' : 'best');
 
   ctx.appState.weeks.push(cloned);
   ctx.appState.selectedWeekId = cloned.id;
@@ -744,7 +764,7 @@ export function studioCloneWeek(mode = 'overload') {
   saveStateLocal(true);
   cloned.sessions.forEach((s) => queueSessionDelta(cloned, s));
   triggerRenderAll();
-  showToast(overload ? `Cloned Week ${nextNum} (+2.5kg)` : `Cloned Week ${nextNum} (loads kept)`);
+  showToast(mode === 'overload' ? `Cloned Week ${cloned.weekNumber} (+2.5kg)` : `Cloned Week ${cloned.weekNumber} (best logged)`);
 }
 
 export function studioUndo() {
@@ -804,8 +824,9 @@ export function studioQuickAddFromLibrary(code, targetSessionIdx, insertIdx) {
   session.isBlankSession = false;
   studioState.selectedDayIdx = week.sessions.indexOf(session);
   queueSessionDelta(week, session);
+  const synced = syncStudioNextWeekStructure(week, session);
   triggerRenderAll();
-  showToast(`Added ${exObj.name} to ${session.dayShort}`);
+  showToast(`Added ${exObj.name} to ${session.dayShort}${synced ? ' • Synced next wk' : ''}`);
 }
 
 export function studioUpdateDayField(sessionIdx, field, rawVal) {
@@ -871,17 +892,20 @@ export function studioUpdateExerciseField(sessionIdx, exIdx, field, rawVal) {
     if (!Number.isFinite(parsed) || parsed < 1) return;
     const val = Math.max(1, Math.min(50, parsed));
     ex.reps = val;
+    ex.initialReps = val;
     ex.logs.forEach((l) => { if (!l.done) { l.reps = val; l.updatedAtMs = now; } });
   } else if (field === 'load') {
     const parsed = parseFloat(String(rawVal).replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed < 0) return;
     const val = Math.round(parsed * 10) / 10;
     ex.load = val;
+    ex.initialLoad = val;
     ex.logs.forEach((l) => { if (!l.done) { l.load = val; l.updatedAtMs = now; } });
   } else if (field === 'unit') {
     ex.unit = rawVal === 'BW' ? 'BW' : 'kg';
     if (ex.unit === 'BW') {
       ex.load = 0;
+      ex.initialLoad = 0;
       ex.logs.forEach((l) => { if (!l.done) { l.load = 0; l.updatedAtMs = now; } });
     }
   } else if (field === 'rpe') {
@@ -896,6 +920,9 @@ export function studioUpdateExerciseField(sessionIdx, exIdx, field, rawVal) {
   ex.updatedAtMs = now;
   session.updatedAtMs = now;
   queueSessionDelta(week, session);
+  if (['name', 'sets', 'reps', 'load', 'unit', 'plusSet', 'target', 'resistanceProfile', 'note'].includes(field)) {
+    syncStudioNextWeekStructure(week, session);
+  }
 
   if (field === 'plusSet' || field === 'unit') {
     renderCoachStudio();
@@ -919,6 +946,7 @@ export function studioDuplicateExercise(sessionIdx, exIdx) {
   copy.logs = makeLogs(copy.sets, copy.unit === 'BW' ? 0 : copy.load, copy.reps, copy.logs?.[0]?.rpe || 8.0);
   session.exercises.splice(exIdx + 1, 0, copy);
   queueSessionDelta(week, session);
+  syncStudioNextWeekStructure(week, session);
   triggerRenderAll();
 }
 
@@ -932,8 +960,9 @@ export function studioDeleteExercise(sessionIdx, exIdx) {
   session.exercises.splice(exIdx, 1);
   if (session.exercises.length === 0) session.isBlankSession = true;
   queueSessionDelta(week, session);
+  const synced = syncStudioNextWeekStructure(week, session);
   triggerRenderAll();
-  showToast(`Removed ${removed.name} (Undo available)`);
+  showToast(`Removed ${removed.name}${synced ? ' • Synced next wk' : ' (Undo available)'}`);
 }
 
 export function studioMoveExercise({ fromSessionIdx, fromExIdx, toSessionIdx, toExIdx }) {
@@ -958,7 +987,11 @@ export function studioMoveExercise({ fromSessionIdx, fromExIdx, toSessionIdx, to
   studioState.selectedDayIdx = toSessionIdx;
 
   queueSessionDelta(week, fromSession);
-  if (toSession !== fromSession) queueSessionDelta(week, toSession);
+  syncStudioNextWeekStructure(week, fromSession);
+  if (toSession !== fromSession) {
+    queueSessionDelta(week, toSession);
+    syncStudioNextWeekStructure(week, toSession);
+  }
   triggerRenderAll();
 }
 

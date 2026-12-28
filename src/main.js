@@ -13,6 +13,7 @@ import { initModalManager } from './ui/modalManager.js';
 import {
   ctx,
   showToast,
+  invokeToastAction,
   renderClientHeader,
   restoreNavState,
   persistNavState,
@@ -48,7 +49,11 @@ import {
   reorderExerciseInSession,
   quickEditExerciseField,
   quickDeleteExercise,
-  handleBulkDeleteExercises
+  handleBulkDeleteExercises,
+  toggleWorkoutMoveDayBar,
+  handleReorderSessionFromUI,
+  handleMoveSessionToWeekday,
+  handleApplyOrderToNextWeek
 } from './features/workout/workoutView.js';
 import {
   populateExerciseDatalist,
@@ -69,8 +74,7 @@ import {
   confirmAddExercise,
   renderPlannerView,
   cloneCurrentWeekWithOverload,
-  jumpToWeekFromChart,
-  refreshRemoteLibraryInBackground
+  jumpToWeekFromChart
 } from './features/planner/plannerView.js';
 import {
   syncPlannerDesktopMode,
@@ -80,6 +84,8 @@ import {
   studioDuplicateDay,
   studioDeleteDay,
   studioCloneWeek,
+  studioReorderDay,
+  studioMoveDayToWeekday,
   studioUndo,
   studioToggleDrawer,
   studioSetInspectorMode,
@@ -119,13 +125,6 @@ import {
   openPasteSupabaseConfig,
   applyPastedSupabaseConfig,
   triggerSyncNow,
-  saveSyncSettings,
-  refreshLibraryFromSheetBtn,
-  exportReportToSheetBtn,
-  openSmartScanPreview,
-  toggleScannedExercise,
-  toggleAllScannedExercises,
-  applyScannedWeeks,
   exportBackupJson,
   importBackupJson,
   forceRefreshApp,
@@ -217,6 +216,7 @@ function openSessionFromPlanner(idx) {
 // Expose all UI event handlers cleanly for semantic HTML bindings
 Object.assign(window, {
   switchTab,
+  invokeToastAction,
   openSessionFromPlanner,
   toggleTheme,
   // Editorial share cards
@@ -251,6 +251,10 @@ Object.assign(window, {
   quickEditExerciseField,
   quickDeleteExercise,
   handleBulkDeleteExercises,
+  toggleWorkoutMoveDayBar,
+  handleReorderSessionFromUI,
+  handleMoveSessionToWeekday,
+  handleApplyOrderToNextWeek,
   // Planner & Library
   autofillFromLibrary,
   openAddExerciseModal,
@@ -274,6 +278,8 @@ Object.assign(window, {
   studioDuplicateDay,
   studioDeleteDay,
   studioCloneWeek,
+  studioReorderDay,
+  studioMoveDayToWeekday,
   studioUndo,
   studioToggleDrawer,
   studioSetInspectorMode,
@@ -293,7 +299,7 @@ Object.assign(window, {
   saveEditedAnchor,
   setChartLiftFilter,
   recalculateTargetLoad,
-  // Settings, Supabase & Sheet Bridge
+  // Settings & Supabase Cloud Sync
   openSheetSyncModal,
   closeSheetSyncModal,
   saveAndTestSupabaseConfig,
@@ -302,13 +308,6 @@ Object.assign(window, {
   applyPastedSupabaseConfig,
   triggerSyncNow,
   batchSyncToSheets: triggerSyncNow,
-  saveSyncSettings,
-  refreshLibraryFromSheetBtn,
-  exportReportToSheetBtn,
-  openSmartScanPreview,
-  toggleScannedExercise,
-  toggleAllScannedExercises,
-  applyScannedWeeks,
   exportBackupJson,
   importBackupJson,
   forceRefreshApp,
@@ -420,7 +419,6 @@ async function boot() {
   // Silent background delta sync with Supabase if paired and online
   if (navigator.onLine !== false) {
     ctx.syncEngine?.syncNow({ clientId: ctx.activeClientId }).catch(() => {});
-    refreshRemoteLibraryInBackground('').catch(() => {});
   }
 }
 

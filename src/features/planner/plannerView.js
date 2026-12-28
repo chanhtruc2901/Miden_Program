@@ -18,7 +18,6 @@ import {
   mergeLibraryLists,
   findLibraryEntryInList
 } from '../../data/libraryMeta.js';
-import { fetchExerciseLibrary } from '../../services/sheetsBridge.js';
 import {
   ctx,
   escapeHtml,
@@ -31,10 +30,20 @@ import {
   showToast,
   triggerRenderAll
 } from '../../state/appContext.js';
-import { softDeleteE1RMEntry } from '../workout/workoutView.js';
+import {
+  getAdjacentWeek,
+  isSessionCompleted,
+  buildClonedWeekFromBestLogged
+} from '../../services/programAdaptation.js';
+import {
+  softDeleteE1RMEntry,
+  syncStructureToNextWeekWithUndo,
+  handleReorderSessionFromUI
+} from '../workout/workoutView.js';
 import { renderCoachStudio, syncPlannerDesktopMode } from './coachStudio.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
+import { attachTouchLongPressReorder } from '../../ui/dragReorder.js';
 
 let isAddingByMi = false;
 let addModalMode = 'LIBRARY';
@@ -91,36 +100,6 @@ export function updateLibraryCountsUI() {
     setTxt('libTypeMOBILITY', `Mobility (${mob})`);
     setTxt('libTypeCONDITIONING', `Conditioning (${con})`);
     setTxt('libTypePLYO', `Plyo (${ply})`);
-  }
-}
-
-export async function refreshRemoteLibraryInBackground(query = '') {
-  const url = ctx.sheetConfig?.webAppUrl;
-  if (!url || (typeof navigator !== 'undefined' && navigator.onLine === false)) return { ok: false };
-  try {
-    const res = await fetchExerciseLibrary({ webAppUrl: url, query });
-    if (res && res.ok && Array.isArray(res.library) && res.library.length > 0) {
-      if (query) {
-        const byCode = new Map(ctx.remoteLibraryCache.map((i) => [String(i.code || '').toUpperCase(), i]));
-        res.library.forEach((item) => {
-          if (item && item.code) byCode.set(String(item.code).toUpperCase(), item);
-        });
-        ctx.remoteLibraryCache = Array.from(byCode.values());
-      } else {
-        ctx.remoteLibraryCache = res.library;
-      }
-      await idbStore.saveRemoteLibrary(ctx.remoteLibraryCache);
-      populateExerciseDatalist();
-      updateLibraryCountsUI();
-      const modal = document.getElementById('addExerciseModal');
-      if (modal && !modal.classList.contains('hidden') && addModalMode === 'LIBRARY') {
-        renderLibraryPicker();
-      }
-      return { ok: true, count: res.library.length };
-    }
-    return { ok: false };
-  } catch {
-    return { ok: false };
   }
 }
 
@@ -283,10 +262,7 @@ export function handleLibrarySearchInput(val) {
   clearTimeout(libSearchDebounceTimer);
   libSearchDebounceTimer = setTimeout(() => {
     renderLibraryPicker();
-    if (ctx.sheetConfig?.webAppUrl && navigator.onLine !== false && libActiveQuery.trim().length >= 2) {
-      refreshRemoteLibraryInBackground(libActiveQuery.trim());
-    }
-  }, 350);
+  }, 220);
 }
 
 export function renderLibraryPicker() {
@@ -438,7 +414,7 @@ export function confirmAddSelectedFromLibrary() {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`Added ${added.length} exercise${added.length > 1 ? 's' : ''} from library`);
+  syncStructureToNextWeekWithUndo(week, session, `Added ${added.length} exercise${added.length > 1 ? 's' : ''} from library`);
 }
 
 export function applySwapWithLibraryItem(code) {
@@ -459,7 +435,7 @@ export function applySwapWithLibraryItem(code) {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`Swapped to ${newEx.name}`);
+  syncStructureToNextWeekWithUndo(week, session, `Swapped to ${newEx.name}`);
 }
 
 export async function deleteCustomLibraryItem(code) {
@@ -570,7 +546,7 @@ export async function confirmAddExercise() {
       queueSessionDelta(week, session);
       closeAddExerciseModal();
       triggerRenderAll();
-      showToast(`Swapped to ${nameRaw}`);
+      syncStructureToNextWeekWithUndo(week, session, `Swapped to ${nameRaw}`);
       return;
     }
   }
@@ -580,7 +556,7 @@ export async function confirmAddExercise() {
   queueSessionDelta(week, session);
   closeAddExerciseModal();
   triggerRenderAll();
-  showToast(`Added ${nameRaw} to session`);
+  syncStructureToNextWeekWithUndo(week, session, `Added ${nameRaw} to session`);
 }
 
 function computeWeekVolume(week) {
@@ -722,23 +698,53 @@ export function renderPlannerView() {
   const hasSaturday = week.sessions.some((s) => s.dayOrder === 6 || /^(Thứ 7|Sat)/i.test(s.dayShort || ''));
   document.getElementById('plannerAddSatBtn')?.classList.toggle('hidden', hasSaturday);
 
-  document.getElementById('plannerSessionOverview').innerHTML = week.sessions.map((s, idx) => {
-    const doneEx = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
-    const isCustomSat = !!s.isCustomSaturday || s.dayOrder === 6;
-    return `
-      <div onclick="openSessionFromPlanner(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSessionFromPlanner(${idx})}" role="button" tabindex="0" class="planner-session-row">
-        <div class="min-w-0" style="flex:1;">
-          <p class="planner-row-day">${escapeHtml(s.dayShort)}</p>
-          <p class="planner-row-title">${escapeHtml(s.title)}</p>
-          <p class="truncate planner-row-sub">${s.exercises.length > 0 ? s.exercises.map((e) => escapeHtml(e.name)).join(' • ') : 'No exercises yet'}</p>
+  const nextWeekObj = getAdjacentWeek(ctx.appState?.weeks, week.id, 1);
+  const applyOrderBtn = document.getElementById('plannerApplyOrderNextBtn');
+  if (applyOrderBtn) {
+    applyOrderBtn.classList.toggle('hidden', !nextWeekObj);
+    if (nextWeekObj) applyOrderBtn.textContent = `Order → W${nextWeekObj.weekNumber || ''}`;
+  }
+
+  const overviewEl = document.getElementById('plannerSessionOverview');
+  if (overviewEl) {
+    overviewEl.innerHTML = week.sessions.map((s, idx) => {
+      const doneEx = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
+      const isCustomSat = !!s.isCustomSaturday || s.dayOrder === 6;
+      const isLocked = isSessionCompleted(s);
+      const dayOrderNum = Math.max(1, Math.min(7, Number(s.dayOrder) || (idx + 1)));
+      const weekdayOpts = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((lbl, i) => {
+        const ord = i + 1;
+        const occ = (week.sessions || []).find((cand) => Number(cand.dayOrder) === ord && cand.id !== s.id);
+        const occLocked = occ ? isSessionCompleted(occ) : false;
+        const suffix = ord === dayOrderNum ? '' : (occLocked ? ' (Done)' : (occ ? ' (Swap)' : ''));
+        return `<option value="${ord}" ${ord === dayOrderNum ? 'selected' : ''} ${occLocked && ord !== dayOrderNum ? 'disabled' : ''}>${lbl}${suffix}</option>`;
+      }).join('');
+
+      return `
+        <div onclick="if(Date.now()>=Number(this.parentElement?.dataset?.suppressClickUntil||0)) openSessionFromPlanner(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSessionFromPlanner(${idx})}" role="button" tabindex="0" class="planner-session-row ${isLocked ? 'is-locked-row' : ''}">
+          <span class="drag-handle planner-drag-handle ${isLocked ? 'is-locked' : ''}" aria-hidden="true" title="${isLocked ? 'Completed session locked on date' : 'Hold or drag to reorder (dates stay fixed)'}">${icon('grip', 15)}</span>
+          <div class="min-w-0" style="flex:1;">
+            <p class="planner-row-day">${escapeHtml(s.dayShort)}${isLocked ? ' · Done' : ''}</p>
+            <p class="planner-row-title">${escapeHtml(s.title)}</p>
+            <p class="truncate planner-row-sub">${s.exercises.length > 0 ? s.exercises.map((e) => escapeHtml(e.name)).join(' • ') : 'No exercises yet'}</p>
+          </div>
+          <div class="planner-row-right">
+            <select class="planner-day-move-select mono" aria-label="Move session to weekday" onclick="event.stopPropagation()" onchange="event.stopPropagation(); handleMoveSessionToWeekday(Number(this.value), ${idx})" ${isLocked ? 'disabled' : ''}>${weekdayOpts}</select>
+            <span class="mono planner-done-pill">${doneEx}/${s.exercises.length}</span>
+            ${isCustomSat ? `<button type="button" onclick="event.stopPropagation(); removeCustomSaturdaySession(${idx})" class="planner-del-sat-btn" aria-label="Remove Saturday session">${icon('x', 14)}</button>` : ''}
+          </div>
         </div>
-        <div class="planner-row-right">
-          <span class="mono planner-done-pill">${doneEx}/${s.exercises.length} done</span>
-          ${isCustomSat ? `<button type="button" onclick="event.stopPropagation(); removeCustomSaturdaySession(${idx})" class="planner-del-sat-btn" aria-label="Remove Saturday session">${icon('x', 14)}</button>` : ''}
-        </div>
-      </div>
-    `;
-  }).join('');
+      `;
+    }).join('');
+
+    attachTouchLongPressReorder(overviewEl, {
+      itemSelector: '.planner-session-row',
+      handleSelector: '.drag-handle',
+      ignoreSelector: 'button, select',
+      scrollContainer: document.getElementById('appScroll'),
+      onReorder: handleReorderSessionFromUI
+    });
+  }
 
   if (syncPlannerDesktopMode()) {
     renderCoachStudio();
@@ -748,26 +754,7 @@ export function renderPlannerView() {
 export function cloneCurrentWeekWithOverload() {
   const current = getCurrentWeek();
   if (!current) return;
-  const now = Date.now();
-  const nextNum = (current.weekNumber || ctx.appState.weeks.length) + 1;
-  const cloned = structuredClone(current);
-  cloned.id = `WEEK_CLONE_${now}`;
-  cloned.weekNumber = nextNum;
-  cloned.label = `${cloned.blockName || 'Block 2'} • Week ${nextNum} (Overload +2.5kg)`;
-
-  cloned.sessions.forEach((s, sIdx) => {
-    s.id = `S_${now}_${sIdx}`;
-    s.cardioDone = false;
-    s.updatedAtMs = now;
-    s.deletedAtMs = null;
-    s.dateLabel = `${s.dayShort} • ${cloned.blockName || 'Block 2'} • Week ${nextNum}`;
-    s.exercises.forEach((ex, eIdx) => {
-      ex.id = `EX_${now}_${sIdx}_${eIdx}`;
-      ex.traineeNote = '';
-      if (ex.unit === 'kg' && ex.load > 0) ex.load = Math.round((ex.load + 2.5) * 10) / 10;
-      ex.logs = makeLogs(ex.sets, ex.load, ex.reps, 8.0);
-    });
-  });
+  const cloned = buildClonedWeekFromBestLogged(current, ctx.appState.weeks.length, 'best');
 
   ctx.appState.weeks.push(cloned);
   ctx.appState.selectedWeekId = cloned.id;
@@ -776,5 +763,5 @@ export function cloneCurrentWeekWithOverload() {
   saveStateLocal(true);
   cloned.sessions.forEach((s) => queueSessionDelta(cloned, s));
   triggerRenderAll();
-  showToast(`Cloned to Week ${nextNum} (+2.5kg)!`);
+  showToast(`Cloned Week ${cloned.weekNumber} from best logged sets!`);
 }

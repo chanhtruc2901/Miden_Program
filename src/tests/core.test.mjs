@@ -719,4 +719,207 @@ test('yearless cross-year banners and Supabase week_label refresh resolve exact 
   assert.deepEqual(sess.map((s) => s.isoDate), ['2026-12-29', '2026-12-30', '2027-01-02']);
 });
 
+test('programAdaptation tracks best completed set, propagates logs & structure to Week N+1, and formats Last wk', async () => {
+  const {
+    computeBestCompletedSet,
+    syncExercisePrescriptionFromLogs,
+    findPrevWeekBestForExercise,
+    propagateExerciseLogToNextWeek,
+    propagateSessionStructureToNextWeek
+  } = await import('../services/programAdaptation.js');
+
+  // Best set picks heaviest load first, tie-break highest reps, BW picks highest reps
+  const ex = {
+    id: 'EX_1',
+    name: 'RDL',
+    target: 'GLUTE & HAMS',
+    unit: 'kg',
+    sets: 3,
+    reps: 10,
+    load: 65,
+    plusSet: true,
+    logs: [
+      { set: 1, load: 70, reps: 10, rpe: 8, done: true },
+      { set: 2, load: 75, reps: 8, rpe: 8, done: true },
+      { set: 3, load: 75, reps: 6, rpe: 9, done: false }
+    ]
+  };
+  const best = computeBestCompletedSet(ex);
+  assert.deepEqual({ load: best.load, reps: best.reps, rpe: best.rpe }, { load: 75, reps: 8, rpe: 8 });
+
+  syncExercisePrescriptionFromLogs(ex);
+  assert.equal(ex.load, 75, 'Must adopt exact best load (no +2.5kg)');
+  assert.equal(ex.reps, 8);
+  assert.equal(ex.initialLoad, 65);
+  assert.equal(ex.initialReps, 10);
+
+  // Unchecking all sets restores baseline
+  ex.logs.forEach((l) => { l.done = false; });
+  syncExercisePrescriptionFromLogs(ex);
+  assert.equal(ex.load, 65);
+  assert.equal(ex.reps, 10);
+
+  // Re-check for next-week propagation tests
+  ex.logs[0].done = true;
+  ex.logs[1].done = true;
+  syncExercisePrescriptionFromLogs(ex);
+
+  const bwEx = {
+    id: 'EX_BW', name: 'PULLUPS', unit: 'BW', sets: 2, reps: 8, load: 0,
+    logs: [{ set: 1, load: 0, reps: 9, rpe: 8, done: true }, { set: 2, load: 0, reps: 11, rpe: 8.5, done: true }]
+  };
+  assert.equal(computeBestCompletedSet(bwEx).reps, 11);
+
+  const weeks = [
+    {
+      id: 'W1',
+      weekNumber: 1,
+      sessions: [
+        { id: 'S1_W1', workoutKey: 'LOWER_A', dayOrder: 2, dayShort: 'Tue (29/12)', title: 'LOWER A', exercises: [ex] },
+        { id: 'S_SAT_1', isCustomSaturday: true, dayOrder: 6, dayShort: 'Sat (02/01)', title: 'BONUS', exercises: [structuredClone(ex)] }
+      ]
+    },
+    {
+      id: 'W2',
+      weekNumber: 2,
+      sessions: [
+        {
+          id: 'S1_W2',
+          workoutKey: 'LOWER_A',
+          dayOrder: 1,
+          dayShort: 'Mon (04/01)',
+          title: 'LOWER A',
+          exercises: [
+            {
+              id: 'EX_1_W2', name: 'RDL', target: 'GLUTE & HAMS', unit: 'kg', sets: 2, reps: 8, load: 65, plusSet: false,
+              logs: [
+                { set: 1, load: 62.5, reps: 8, rpe: 8, done: true },
+                { set: 2, load: 65, reps: 8, rpe: 8, done: false }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ];
+
+  // Propagate best log across reordered dayOrder using workoutKey/title
+  const prop = propagateExerciseLogToNextWeek(weeks, weeks[0], weeks[0].sessions[0], ex);
+  assert.equal(prop.changed, true);
+  assert.equal(prop.targetSession.id, 'S1_W2');
+  const nextEx = prop.targetSession.exercises[0];
+  assert.equal(nextEx.sets, 3);
+  assert.equal(nextEx.load, 75);
+  assert.equal(nextEx.reps, 8);
+  assert.equal(nextEx.logs[0].done, true, 'Must preserve already completed set in Week N+1');
+  assert.equal(nextEx.logs[0].load, 62.5);
+  assert.equal(nextEx.logs[1].load, 75);
+  assert.equal(nextEx.logs[2].load, 75);
+
+  // Bonus Saturday never propagates to Week N+1
+  const satProp = propagateExerciseLogToNextWeek(weeks, weeks[0], weeks[0].sessions[1], weeks[0].sessions[1].exercises[0]);
+  assert.equal(satProp.changed, false);
+
+  // Last wk badge reads prev week best completed set
+  const lastWk = findPrevWeekBestForExercise(weeks, 'W2', weeks[1].sessions[0], nextEx);
+  assert.ok(lastWk);
+  assert.equal(lastWk.text, '75kg × 8 · RPE 8');
+
+  // Structure sync adds new exercise to Week N+1
+  weeks[0].sessions[0].exercises.push({
+    id: 'EX_NEW', name: 'HIP ABDUCTION', target: 'UPPER GLUTE', unit: 'kg', sets: 3, reps: 12, load: 36, plusSet: false,
+    logs: [{ set: 1, load: 36, reps: 12, rpe: 8, done: false }, { set: 2, load: 36, reps: 12, rpe: 8, done: false }, { set: 3, load: 36, reps: 12, rpe: 8, done: false }]
+  });
+  const sProp = propagateSessionStructureToNextWeek(weeks, weeks[0], weeks[0].sessions[0]);
+  assert.equal(sProp.changed, true);
+  assert.equal(sProp.targetSession.exercises.length, 2);
+  assert.equal(sProp.targetSession.exercises[1].name, 'HIP ABDUCTION');
+});
+
+test('programAdaptation reorders fixed-date sessions with completed lock, moves weekdays cross-year, and clones Best Logged', async () => {
+  const {
+    reorderWeekSessionsFixedDates,
+    moveSessionToWeekday,
+    applySessionOrderToNextWeek,
+    buildClonedWeekFromBestLogged
+  } = await import('../services/programAdaptation.js');
+
+  const mkDoneEx = (id, name, load, reps) => ({
+    id, name, target: 'GLUTE', unit: 'kg', sets: 2, reps, load, plusSet: false,
+    logs: [{ set: 1, load, reps, rpe: 8, done: true }, { set: 2, load, reps, rpe: 8, done: true }]
+  });
+  const mkOpenEx = (id, name, load, reps) => ({
+    id, name, target: 'LAT', unit: 'kg', sets: 2, reps, load, plusSet: false,
+    logs: [{ set: 1, load, reps, rpe: 8, done: false }, { set: 2, load, reps, rpe: 8, done: false }]
+  });
+
+  const week = {
+    id: 'W5', blockName: 'Block 2', weekNumber: 5, label: 'Block 2 • Week 5 (28/12 - 01/01/2027) — Hypertrophy',
+    sessions: [
+      { id: 'S_MON', workoutKey: 'LOWER_A', dayOrder: 1, dayShort: 'Mon (28/12)', isoDate: '2026-12-28', dateLabel: 'Mon, 28/12 • Block 2 • Week 5', title: 'LOWER A', exercises: [mkDoneEx('E1', 'RDL', 70, 8)] },
+      { id: 'S_TUE', workoutKey: 'UPPER_A', dayOrder: 2, dayShort: 'Tue (29/12)', isoDate: '2026-12-29', dateLabel: 'Tue, 29/12 • Block 2 • Week 5', title: 'UPPER A', exercises: [mkOpenEx('E2', 'PULLUPS', 50, 8)] },
+      { id: 'S_WED', workoutKey: 'LOWER_B', dayOrder: 3, dayShort: 'Wed (30/12)', isoDate: '2026-12-30', dateLabel: 'Wed, 30/12 • Block 2 • Week 5', title: 'LOWER B', exercises: [mkOpenEx('E3', 'HIP THRUST', 120, 10)] }
+    ]
+  };
+
+  // Locked completed Mon cannot be dragged
+  assert.equal(reorderWeekSessionsFixedDates(week, 0, 1).ok, false);
+  assert.equal(reorderWeekSessionsFixedDates(week, 0, 1).reason, 'locked_source');
+
+  // Reorder unlocked Tue <-> Wed keeps dates fixed while swapping workout content
+  const rOk = reorderWeekSessionsFixedDates(week, 1, 2);
+  assert.equal(rOk.ok, true);
+  assert.equal(week.sessions[1].dayShort, 'Tue (29/12)');
+  assert.equal(week.sessions[1].title, 'LOWER B');
+  assert.equal(week.sessions[2].dayShort, 'Wed (30/12)');
+  assert.equal(week.sessions[2].title, 'UPPER A');
+
+  // Move Wed (30/12) -> empty Sat auto-computes cross-year Sat (02/01) / 2027-01-02
+  const mOk = moveSessionToWeekday(week, 2, 6);
+  assert.equal(mOk.ok, true);
+  assert.equal(mOk.mode, 'moved');
+  const satS = week.sessions.find((s) => s.title === 'UPPER A');
+  assert.equal(satS.dayOrder, 6);
+  assert.equal(satS.dayShort, 'Sat (02/01)');
+  assert.equal(satS.isoDate, '2027-01-02');
+
+  // Apply order to next week
+  const nextWeek = {
+    id: 'W6', blockName: 'Block 2', weekNumber: 6, label: 'Block 2 • Week 6 (04/01 - 08/01/2027)',
+    sessions: [
+      { id: 'N_MON', workoutKey: 'LOWER_A', dayOrder: 1, dayShort: 'Mon (04/01)', isoDate: '2027-01-04', title: 'LOWER A', exercises: [mkOpenEx('NE1', 'RDL', 65, 8)] },
+      { id: 'N_TUE', workoutKey: 'UPPER_A', dayOrder: 2, dayShort: 'Tue (05/01)', isoDate: '2027-01-05', title: 'UPPER A', exercises: [mkOpenEx('NE2', 'PULLUPS', 50, 8)] },
+      { id: 'N_WED', workoutKey: 'LOWER_B', dayOrder: 3, dayShort: 'Wed (06/01)', isoDate: '2027-01-06', title: 'LOWER B', exercises: [mkOpenEx('NE3', 'HIP THRUST', 120, 10)] }
+    ]
+  };
+  const ordRes = applySessionOrderToNextWeek([week, nextWeek], week);
+  assert.equal(ordRes.ok, true);
+  assert.deepEqual(nextWeek.sessions.map((s) => s.title), ['LOWER A', 'LOWER B', 'UPPER A']);
+  assert.deepEqual(nextWeek.sessions.map((s) => s.dayShort), ['Mon (04/01)', 'Tue (05/01)', 'Wed (06/01)']);
+
+  // Clone Week (Best Logged) preserves exact 70kg (no +2.5kg) and shifts isoDate +7 days
+  const clonedBest = buildClonedWeekFromBestLogged(week, 2, 'best');
+  assert.equal(clonedBest.weekNumber, 6);
+  assert.equal(clonedBest.sessions[0].isoDate, '2027-01-04');
+  assert.equal(clonedBest.sessions[0].exercises[0].load, 70);
+  assert.equal(clonedBest.sessions[0].exercises[0].logs.every((l) => !l.done), true);
+
+  // Clone Week (+2.5kg overload) adds +2.5kg in Coach Studio overload mode
+  const clonedOver = buildClonedWeekFromBestLogged(week, 2, 'overload');
+  assert.equal(clonedOver.sessions[0].exercises[0].load, 72.5);
+});
+
+test('index.html completely removes Google Sheets UI while keeping pure Supabase Cloud & v9.3 controls', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(!html.includes('sheetWebAppUrl'), 'Apps Script URL input must be removed');
+  assert.ok(!html.includes('exportReportToSheetBtn'), 'Export to Sheet button must be removed');
+  assert.ok(!html.includes('clientSheetMode'), 'Client Sheet mode selector must be removed');
+  assert.ok(!html.includes('smartScanPreviewBox'), 'Smart Scan preview box must be removed');
+  assert.ok(html.includes('MiTrack v9.3'), 'Version badge must show MiTrack v9.3');
+  assert.ok(html.includes('loggerPrevWeekMeta'), 'Set Logger must include Last wk meta element');
+  assert.ok(html.includes('workoutMoveDayBar'), 'Workout view must include Move Day bar');
+  assert.ok(html.includes('+ Clone Week (Best Logged)'), 'Planner clone button must use Best Logged label');
+});
+
+
 

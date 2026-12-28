@@ -224,7 +224,8 @@ export function attachTouchLongPressReorder(container, {
  */
 export function attachStudioCrossDayDrag(rootEl, {
   onMoveExercise,
-  onDropLibraryItem
+  onDropLibraryItem,
+  onReorderDay
 } = {}) {
   if (!rootEl || rootEl.__mitrackStudioDragBound) return;
   rootEl.__mitrackStudioDragBound = true;
@@ -258,12 +259,36 @@ export function attachStudioCrossDayDrag(rootEl, {
 
   function onPointerDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const dayHandle = e.target.closest('.studio-day-drag-handle');
     const exHandle = e.target.closest('.studio-drag-handle');
     const libHandle = e.target.closest('.studio-lib-drag-handle');
-    if (!exHandle && !libHandle) return;
+    if (!dayHandle && !exHandle && !libHandle) return;
 
     e.preventDefault();
-    if (libHandle) {
+    if (dayHandle) {
+      const dayCard = dayHandle.closest('[data-studio-day-card]');
+      if (!dayCard) return;
+      if (dayCard.getAttribute('data-day-locked') === '1') {
+        if (typeof onReorderDay === 'function') {
+          onReorderDay(parseInt(dayCard.getAttribute('data-session-idx'), 10), parseInt(dayCard.getAttribute('data-session-idx'), 10), true);
+        }
+        return;
+      }
+      const fromSessionIdx = parseInt(dayCard.getAttribute('data-session-idx'), 10);
+      const dayLabel = dayCard.querySelector('.studio-day-short-in')?.value || `Day ${fromSessionIdx + 1}`;
+      const dayTitle = dayCard.querySelector('.studio-day-title-in')?.value || '';
+      active = {
+        pointerId: e.pointerId,
+        kind: 'day',
+        fromSessionIdx,
+        toSessionIdx: fromSessionIdx,
+        sourceEl: dayCard,
+        startX: e.clientX,
+        startY: e.clientY
+      };
+      dayCard.classList.add('is-drag-source');
+      ghost = makeGhost(`${dayLabel} — ${dayTitle}`.trim(), e.clientX, e.clientY, 260);
+    } else if (libHandle) {
       const libRow = libHandle.closest('[data-lib-code]');
       if (!libRow) return;
       const libCode = libRow.getAttribute('data-lib-code');
@@ -302,9 +327,11 @@ export function attachStudioCrossDayDrag(rootEl, {
     }
 
     rootEl.classList.add('is-studio-dragging');
-    dropLine = document.createElement('div');
-    dropLine.className = 'drag-drop-line studio-drop-line';
-    document.body.appendChild(dropLine);
+    if (active.kind !== 'day') {
+      dropLine = document.createElement('div');
+      dropLine.className = 'drag-drop-line studio-drop-line';
+      document.body.appendChild(dropLine);
+    }
   }
 
   function onPointerMove(e) {
@@ -325,11 +352,16 @@ export function attachStudioCrossDayDrag(rootEl, {
       dayCard.classList.add('is-drop-target-day');
     }
 
+    const toSessionIdx = parseInt(dayCard.getAttribute('data-session-idx'), 10);
+    active.toSessionIdx = toSessionIdx;
+
+    if (active.kind === 'day') {
+      return;
+    }
+
     const listEl = dayCard.querySelector('.studio-day-ex-list') || dayCard;
     const rows = Array.from(listEl.querySelectorAll('[data-studio-ex-row]'));
-    const toSessionIdx = parseInt(dayCard.getAttribute('data-session-idx'), 10);
     const toExIdx = computeDropIndex(rows, e.clientY);
-    active.toSessionIdx = toSessionIdx;
     active.toExIdx = toExIdx;
 
     if (dropLine) {
@@ -345,7 +377,11 @@ export function attachStudioCrossDayDrag(rootEl, {
     cleanup();
     if (!hadTarget) return;
 
-    if (payload.kind === 'library' && payload.libCode && typeof onDropLibraryItem === 'function') {
+    if (payload.kind === 'day' && typeof onReorderDay === 'function') {
+      if (payload.fromSessionIdx !== payload.toSessionIdx) {
+        onReorderDay(payload.fromSessionIdx, payload.toSessionIdx);
+      }
+    } else if (payload.kind === 'library' && payload.libCode && typeof onDropLibraryItem === 'function') {
       onDropLibraryItem({
         libCode: payload.libCode,
         toSessionIdx: payload.toSessionIdx,
@@ -374,6 +410,148 @@ export function attachStudioCrossDayDrag(rootEl, {
   }
 
   rootEl.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove, { passive: false });
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('keydown', onKeydown);
+}
+
+/**
+ * Attaches horizontal long-press / drag reordering onto Workout day chips (`#daySelectorRow`).
+ * Leaves immediate horizontal swipe scrolling completely intact.
+ */
+export function attachHorizontalChipReorder(container, {
+  itemSelector = '[data-day-chip-idx]',
+  holdMs = 240,
+  onReorder
+} = {}) {
+  if (!container || container.__mitrackChipReorderBound) return;
+  container.__mitrackChipReorderBound = true;
+
+  let timer = null;
+  let active = null;
+  let ghost = null;
+  let hoveredChip = null;
+
+  function clearHover() {
+    if (hoveredChip) hoveredChip.classList.remove('is-drop-target-chip');
+    hoveredChip = null;
+  }
+
+  function cleanup() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    clearHover();
+    if (active?.sourceEl) active.sourceEl.classList.remove('is-drag-source');
+    container.classList.remove('is-chip-dragging');
+    removeEl(ghost);
+    ghost = null;
+    active = null;
+  }
+
+  function findChipAt(clientX) {
+    const items = Array.from(container.querySelectorAll(itemSelector));
+    if (items.length === 0) return { el: null, idx: -1 };
+    for (let i = 0; i < items.length; i++) {
+      const r = items[i].getBoundingClientRect();
+      if (clientX >= r.left && clientX <= r.right) {
+        return { el: items[i], idx: parseInt(items[i].getAttribute('data-day-chip-idx'), 10) };
+      }
+    }
+    if (clientX < items[0].getBoundingClientRect().left) {
+      return { el: items[0], idx: parseInt(items[0].getAttribute('data-day-chip-idx'), 10) };
+    }
+    const last = items[items.length - 1];
+    return { el: last, idx: parseInt(last.getAttribute('data-day-chip-idx'), 10) };
+  }
+
+  function activate() {
+    if (!active || active.dragging) return;
+    active.dragging = true;
+    active.sourceEl.classList.add('is-drag-source');
+    container.classList.add('is-chip-dragging');
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      try { navigator.vibrate(20); } catch {}
+    }
+    const rect = active.sourceEl.getBoundingClientRect();
+    ghost = makeGhost(active.sourceEl.textContent.trim(), active.lastX, rect.top + 8, Math.max(120, rect.width + 20));
+    try { container.setPointerCapture(active.pointerId); } catch {}
+  }
+
+  function onPointerDown(e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const chip = e.target.closest(itemSelector);
+    if (!chip || !container.contains(chip)) return;
+    if (chip.getAttribute('data-day-locked') === '1') return;
+
+    const fromIdx = parseInt(chip.getAttribute('data-day-chip-idx'), 10);
+    const items = container.querySelectorAll(itemSelector);
+    if (!Number.isFinite(fromIdx) || items.length < 2) return;
+
+    active = {
+      pointerId: e.pointerId,
+      sourceEl: chip,
+      fromIdx,
+      toIdx: fromIdx,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      dragging: false
+    };
+
+    const delay = e.pointerType === 'mouse' ? 140 : holdMs;
+    timer = setTimeout(() => {
+      timer = null;
+      activate();
+    }, delay);
+  }
+
+  function onPointerMove(e) {
+    if (!active || e.pointerId !== active.pointerId) return;
+    active.lastX = e.clientX;
+    active.lastY = e.clientY;
+    if (!active.dragging) {
+      if (Math.hypot(e.clientX - active.startX, e.clientY - active.startY) > 7) {
+        cleanup();
+      }
+      return;
+    }
+    e.preventDefault();
+    moveGhost(ghost, active.startY, e.clientY, active.startX, e.clientX, true);
+    const target = findChipAt(e.clientX);
+    if (target.el && target.el !== hoveredChip) {
+      clearHover();
+      hoveredChip = target.el;
+      hoveredChip.classList.add('is-drop-target-chip');
+    }
+    if (Number.isFinite(target.idx) && target.idx >= 0) active.toIdx = target.idx;
+  }
+
+  function onPointerUp(e) {
+    if (!active || e.pointerId !== active.pointerId) return;
+    if (active.dragging) {
+      const { fromIdx, toIdx } = active;
+      container.dataset.suppressClickUntil = String(Date.now() + 420);
+      cleanup();
+      if (fromIdx !== toIdx && typeof onReorder === 'function') {
+        onReorder(fromIdx, toIdx);
+      }
+    } else {
+      cleanup();
+    }
+  }
+
+  function onKeydown(e) {
+    if (e.key === 'Escape' && active?.dragging) {
+      e.preventDefault();
+      cleanup();
+    }
+  }
+
+  container.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);

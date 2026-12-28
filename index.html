@@ -89,12 +89,16 @@
                     <div class="card stack-sm workout-cycle-card">
                         <div class="card-header-row">
                             <span class="eyebrow">Current Cycle</span>
-                            <span id="sessionProgressBadge" class="mono progress-badge">0/4 done</span>
+                            <div class="cycle-head-actions">
+                                <button id="toggleMoveDayBtn" type="button" onclick="toggleWorkoutMoveDayBar()" class="btn-outline cycle-move-btn" aria-expanded="false">Move Day</button>
+                                <span id="sessionProgressBadge" class="mono progress-badge">0/4 done</span>
+                            </div>
                         </div>
                         <div>
                             <select id="weekSelector" onchange="handleWeekChange(this.value)" class="field-select" aria-label="Select training week"></select>
                         </div>
                         <div id="daySelectorRow" class="day-row no-scrollbar" role="group" aria-label="Training days"></div>
+                        <div id="workoutMoveDayBar" class="hidden move-day-bar"></div>
                     </div>
 
                     <div class="hero-banner workout-hero-card">
@@ -190,8 +194,9 @@
                             <div class="card-header-row wrap-row">
                                 <h3 class="section-h2 section-h2-sm">Weekly Sessions</h3>
                                 <div class="planner-actions">
+                                    <button id="plannerApplyOrderNextBtn" type="button" onclick="handleApplyOrderToNextWeek()" class="hidden btn-outline">Order → Next Wk</button>
                                     <button id="plannerAddSatBtn" type="button" onclick="openSaturdayModal()" class="hidden btn-soft">+ Sat</button>
-                                    <button id="cloneWeekBtn" type="button" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (+2.5kg)</button>
+                                    <button id="cloneWeekBtn" type="button" onclick="cloneCurrentWeekWithOverload()" class="btn-pill-primary">+ Clone Week (Best Logged)</button>
                                 </div>
                             </div>
                             <div id="plannerSessionOverview" class="stack-sm"></div>
@@ -319,6 +324,7 @@
                     </div>
                     <h3 id="loggerExerciseName" class="modal-title-lg">HIP THRUST</h3>
                     <p id="loggerPrescribedMeta" class="mono modal-meta-sub">Target: 3×10+ @ 110 kg</p>
+                    <p id="loggerPrevWeekMeta" class="hidden mono modal-prev-best">Last wk: —</p>
                 </div>
                 <button type="button" onclick="closeSetLoggerModal()" class="modal-close" aria-label="Close set logger">
                     <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -559,7 +565,7 @@
             <!-- Card 1: Supabase Cloud Sync -->
             <div class="settings-card stack-sm">
                 <div class="card-header-row wrap-row">
-                    <span class="settings-card-title">Supabase Cloud Sync (Primary)</span>
+                    <span class="settings-card-title">Supabase Cloud Sync</span>
                     <span id="supabaseStatusBadge" class="settings-status-pill is-amber">Offline Local Mode</span>
                 </div>
                 <p id="lastSyncStatusText" class="section-sub no-margin">Working locally — paste Supabase config anytime to sync both devices</p>
@@ -602,60 +608,7 @@
                 </div>
             </div>
 
-            <!-- Card 2: Google Sheets Bridge (Optional Tools) -->
-            <div class="settings-card settings-card-soft stack-sm">
-                <div class="card-header-row">
-                    <span class="settings-card-title">Google Sheets Bridge (Optional)</span>
-                    <span class="tag tag-tan">Import / Export</span>
-                </div>
-                <div>
-                    <label for="sheetWebAppUrl" class="form-label">Apps Script Web App URL (Code.gs v9)</label>
-                    <input id="sheetWebAppUrl" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/…/exec">
-                </div>
-                <div class="grid-2">
-                    <div>
-                        <label for="sheetProgramTab" class="form-label">Program Tab</label>
-                        <input id="sheetProgramTab" type="text" class="field-input" placeholder="Auto-detect Macro 3">
-                    </div>
-                    <div>
-                        <label for="sheetTargetTab" class="form-label">Target Load Tab</label>
-                        <input id="sheetTargetTab" type="text" class="field-input" placeholder="Auto-detect Target load">
-                    </div>
-                </div>
-                <div class="settings-btn-row">
-                    <button type="button" onclick="saveSyncSettings()" class="settings-action-btn outline">Save Sheet URL</button>
-                    <button type="button" onclick="refreshLibraryFromSheetBtn()" class="settings-action-btn outline">
-                        <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-                        <span>Refresh Library</span>
-                    </button>
-                </div>
-                <button type="button" onclick="openSmartScanPreview()" class="settings-action-btn bridge">
-                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
-                    <span id="smartScannerTitle">Scan Program ("Macro 3 - 2026")</span>
-                </button>
-                <button type="button" onclick="exportReportToSheetBtn()" class="settings-action-btn secondary full-w">
-                    <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                    <span>Export Report (Workout Logs &amp; Meal Plan)</span>
-                </button>
-            </div>
-
-            <!-- Smart Scan Preview Box -->
-            <div id="smartScanPreviewBox" class="hidden stack-sm scan-preview-box">
-                <div class="card-header-row wrap-row">
-                    <span id="scanSummaryText" class="settings-card-title">Scan complete</span>
-                    <div class="scan-actions">
-                        <button type="button" onclick="toggleAllScannedExercises(true)" class="btn-outline bulk-mini-btn">Select All</button>
-                        <button type="button" onclick="applyScannedWeeks()" class="btn-sage-sm">Apply</button>
-                    </div>
-                </div>
-                <label class="check-inline scan-preserve-lbl">
-                    <input id="preserveLogsCheckbox" type="checkbox" checked class="check-input-sm">
-                    <span id="preserveLogsLabel">Keep logged sets, Saturday &amp; Bé Mi's added exercises</span>
-                </label>
-                <div id="scanPreviewList" class="scan-preview-list stack-sm"></div>
-            </div>
-
-            <!-- Card 3: Local Device Backup -->
+            <!-- Card 2: Local Device Backup -->
             <div class="backup-footer-row">
                 <span class="backup-label">Local JSON Backup:</span>
                 <div class="backup-actions">
@@ -669,7 +622,7 @@
 
             <!-- App Version & Cache Refresh -->
             <div class="backup-footer-row">
-                <span class="backup-label">App Version: <strong id="appVersionBadge" class="mono">MiTrack v9.2</strong></span>
+                <span class="backup-label">App Version: <strong id="appVersionBadge" class="mono">MiTrack v9.3</strong></span>
                 <div class="backup-actions">
                     <button type="button" onclick="forceRefreshApp()" class="btn-outline backup-btn">Update App</button>
                 </div>
@@ -714,7 +667,6 @@
                         <select id="clientProgramSource" class="field-select" onchange="updateClientFormVisibility()">
                             <option value="BLANK">Blank template (add exercises later)</option>
                             <option value="COPY">Clone active client program (reset logs)</option>
-                            <option value="SHEET">Scan from Google Sheet tab (after save)</option>
                         </select>
                     </div>
                     <div id="clientBlankFields" class="grid-2">
@@ -740,29 +692,7 @@
                     </div>
                 </div>
 
-                <div>
-                    <label for="clientSheetMode" class="form-label">Google Sheet Bridge Mode</label>
-                    <select id="clientSheetMode" class="field-select" onchange="updateClientFormVisibility()">
-                        <option value="SHARED">Shared Google Sheet bridge</option>
-                        <option value="OWN">Client's own Apps Script URL</option>
-                        <option value="LOCAL">No Sheet bridge (Supabase / local)</option>
-                    </select>
-                </div>
-                <div id="clientOwnUrlField">
-                    <label for="clientWebAppUrlInput" class="form-label">Client Web App URL</label>
-                    <input id="clientWebAppUrlInput" type="url" class="field-input mono" placeholder="https://script.google.com/macros/s/…/exec">
-                </div>
-                <div id="clientTabFields" class="grid-2">
-                    <div>
-                        <label for="clientProgramTabInput" class="form-label">Program Tab</label>
-                        <input id="clientProgramTabInput" type="text" class="field-input" placeholder="e.g., Program Chloe">
-                    </div>
-                    <div>
-                        <label for="clientTargetTabInput" class="form-label">Target Load Tab</label>
-                        <input id="clientTargetTabInput" type="text" class="field-input" placeholder="Optional">
-                    </div>
-                </div>
-                <p id="clientSheetHint" class="form-hint">Uses the shared Google Sheet bridge strictly for optional import/export.</p>
+                <p class="form-hint">Syncs automatically via Supabase Cloud when connected, with full offline IndexedDB &amp; JSON backup.</p>
 
                 <div class="client-form-actions">
                     <button type="button" onclick="saveClientForm()" class="btn-full-primary footer-save-btn">Save Client</button>

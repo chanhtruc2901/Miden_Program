@@ -24,9 +24,22 @@ import {
   triggerRenderAll
 } from '../../state/appContext.js';
 import { recomputeAllAnchorStats, inferYearForMonthDay } from '../../services/syncEngine.js';
+import {
+  syncExercisePrescriptionFromLogs,
+  getAdjacentWeek,
+  isSessionCompleted,
+  findPrevWeekBestForExercise,
+  propagateExerciseLogToNextWeek,
+  propagateSessionStructureToNextWeek,
+  reorderWeekSessionsFixedDates,
+  moveSessionToWeekday,
+  applySessionOrderToNextWeek
+} from '../../services/programAdaptation.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
-import { attachTouchLongPressReorder } from '../../ui/dragReorder.js';
+import { attachTouchLongPressReorder, attachHorizontalChipReorder } from '../../ui/dragReorder.js';
+
+const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 let activeLoggerExerciseId = null;
 let loggerLoadStep = 2.5;
@@ -34,6 +47,7 @@ let tempSetLogs = [];
 let deleteArmedUntil = 0;
 
 export let isSessionEditMode = false;
+let isMoveDayBarOpen = false;
 const selectedDeleteIds = new Set();
 let bulkDeleteArmedUntil = 0;
 let quickDeleteArmedId = null;
@@ -41,10 +55,177 @@ let quickDeleteArmedUntil = 0;
 
 export function resetWorkoutEditState() {
   isSessionEditMode = false;
+  isMoveDayBarOpen = false;
   selectedDeleteIds.clear();
   bulkDeleteArmedUntil = 0;
   quickDeleteArmedId = null;
   quickDeleteArmedUntil = 0;
+}
+
+function restoreWeekSessionsSnapshot(targetWeek, beforeSessions, toastMsg) {
+  if (!targetWeek || !Array.isArray(beforeSessions)) return;
+  const now = Date.now();
+  targetWeek.sessions = structuredClone(beforeSessions).map((s) => ({ ...s, updatedAtMs: now }));
+  if (ctx.appState.selectedDayIndex >= targetWeek.sessions.length) {
+    ctx.appState.selectedDayIndex = Math.max(0, targetWeek.sessions.length - 1);
+  }
+  persistNavState(true);
+  targetWeek.sessions.forEach((s) => queueSessionDelta(targetWeek, s));
+  triggerRenderAll();
+  if (toastMsg) showToast(toastMsg);
+}
+
+function restoreSingleNextWeekSession(nextWeek, beforeSession, toastMsg) {
+  if (!nextWeek || !beforeSession) return;
+  const idx = (nextWeek.sessions || []).findIndex((s) => s.id === beforeSession.id);
+  if (idx < 0) return;
+  const restored = { ...structuredClone(beforeSession), updatedAtMs: Date.now() };
+  nextWeek.sessions[idx] = restored;
+  queueSessionDelta(nextWeek, restored);
+  triggerRenderAll();
+  if (toastMsg) showToast(toastMsg);
+}
+
+export function syncStructureToNextWeekWithUndo(week, session, baseMsg) {
+  const res = propagateSessionStructureToNextWeek(ctx.appState?.weeks, week, session);
+  if (res.changed) {
+    queueSessionDelta(res.nextWeek, res.targetSession);
+    showToast(`${baseMsg} • Synced W${res.nextWeek.weekNumber || ''}`, {
+      actionLabel: 'Undo',
+      onAction: () => restoreSingleNextWeekSession(res.nextWeek, res.beforeSession, `Restored W${res.nextWeek.weekNumber || ''} session`)
+    });
+    return true;
+  }
+  showToast(baseMsg);
+  return false;
+}
+
+function renderMoveDayBar(week) {
+  const bar = document.getElementById('workoutMoveDayBar');
+  const toggleBtn = document.getElementById('toggleMoveDayBtn');
+  if (!bar) return;
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', isMoveDayBarOpen ? 'true' : 'false');
+    toggleBtn.classList.toggle('active', isMoveDayBarOpen);
+  }
+  if (!isMoveDayBarOpen || !week) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  const session = getCurrentSession();
+  if (!session) {
+    bar.classList.add('hidden');
+    return;
+  }
+  const srcLocked = isSessionCompleted(session);
+  const nextWeek = getAdjacentWeek(ctx.appState?.weeks, week.id, 1);
+
+  const pillsHtml = WEEKDAY_LABELS.map((label, i) => {
+    const dOrder = i + 1;
+    const isCurrent = Number(session.dayOrder) === dOrder;
+    const occupant = (week.sessions || []).find((s) => Number(s.dayOrder) === dOrder && s.id !== session.id);
+    const occLocked = occupant ? isSessionCompleted(occupant) : false;
+    const disabled = srcLocked || occLocked;
+    const stateTag = isCurrent ? 'Current' : (occLocked ? 'Done' : (occupant ? 'Swap' : 'Open'));
+    return `
+      <button type="button" onclick="handleMoveSessionToWeekday(${dOrder})" class="move-day-pill ${isCurrent ? 'active' : ''} ${occupant && !occLocked ? 'is-swap' : ''} ${occLocked ? 'is-locked' : ''}" ${disabled && !isCurrent ? 'disabled' : ''} aria-pressed="${isCurrent ? 'true' : 'false'}">
+        <span class="mono">${label}</span>
+        <small>${stateTag}</small>
+      </button>
+    `;
+  }).join('');
+
+  bar.innerHTML = `
+    <div class="move-day-head">
+      <span class="move-day-title">${srcLocked ? 'Completed session locked on its date' : `Move "${escapeHtml(session.title)}" to weekday:`}</span>
+      ${nextWeek ? `<button type="button" onclick="handleApplyOrderToNextWeek()" class="btn-outline move-order-next-btn">Order → W${nextWeek.weekNumber || ''}</button>` : ''}
+    </div>
+    <div class="move-day-grid" role="group" aria-label="Move session to weekday">${pillsHtml}</div>
+    <p class="move-day-hint">Hold &amp; drag day chips above to reorder workouts while keeping scheduled dates fixed.</p>
+  `;
+  bar.classList.remove('hidden');
+}
+
+export function toggleWorkoutMoveDayBar() {
+  isMoveDayBarOpen = !isMoveDayBarOpen;
+  renderMoveDayBar(getCurrentWeek());
+}
+
+export function handleReorderSessionFromUI(fromIdx, toIdx, hitLockedOnly = false) {
+  const week = getCurrentWeek();
+  if (!week) return;
+  if (hitLockedOnly) {
+    showToast('Completed session is locked on its logged date');
+    return;
+  }
+  const res = reorderWeekSessionsFixedDates(week, fromIdx, toIdx);
+  if (!res.ok) {
+    if (res.reason === 'locked_source') showToast('Completed session is locked on its logged date');
+    else if (res.reason === 'locked_target') showToast('No unlocked slot available in that direction');
+    return;
+  }
+  if (ctx.appState.selectedDayIndex === fromIdx) {
+    ctx.appState.selectedDayIndex = res.newSelectedIdx;
+  } else {
+    const stillValid = Math.min(Math.max(0, ctx.appState.selectedDayIndex), week.sessions.length - 1);
+    ctx.appState.selectedDayIndex = stillValid;
+  }
+  persistNavState(true);
+  res.affectedSessions.forEach((s) => queueSessionDelta(week, s));
+  triggerRenderAll();
+
+  const nextWeek = getAdjacentWeek(ctx.appState?.weeks, week.id, 1);
+  if (nextWeek) {
+    showToast(`Reordered workouts (dates kept fixed)`, {
+      actionLabel: `Apply → W${nextWeek.weekNumber || ''}`,
+      onAction: () => handleApplyOrderToNextWeek()
+    });
+  } else {
+    showToast('Reordered workouts (dates kept fixed)', {
+      actionLabel: 'Undo',
+      onAction: () => restoreWeekSessionsSnapshot(week, res.beforeSessions, 'Restored session order')
+    });
+  }
+}
+
+export function handleMoveSessionToWeekday(dayOrder, optSessionIdx) {
+  const week = getCurrentWeek();
+  if (!week) return;
+  const sIdx = Number.isFinite(optSessionIdx) ? optSessionIdx : ctx.appState.selectedDayIndex;
+  const res = moveSessionToWeekday(week, sIdx, dayOrder);
+  if (!res.ok) {
+    if (res.reason === 'locked_source') showToast('Completed session is locked on its logged date');
+    else if (res.reason === 'locked_target') showToast('Target day is completed and locked');
+    renderWeekAndDays();
+    return;
+  }
+  ctx.appState.selectedDayIndex = res.newSelectedIdx;
+  persistNavState(true);
+  res.affectedSessions.forEach((s) => queueSessionDelta(week, s));
+  triggerRenderAll();
+  const verb = res.mode === 'swapped' ? `Swapped onto ${res.targetDayShort}` : `Moved to ${res.targetDayShort}`;
+  showToast(verb, {
+    actionLabel: 'Undo',
+    onAction: () => restoreWeekSessionsSnapshot(week, res.beforeSessions, 'Restored schedule')
+  });
+}
+
+export function handleApplyOrderToNextWeek() {
+  const week = getCurrentWeek();
+  if (!week) return;
+  const res = applySessionOrderToNextWeek(ctx.appState?.weeks, week);
+  if (!res.ok) {
+    if (res.reason === 'no_next_week') showToast('No next week to update yet');
+    else showToast('Need at least 2 unlocked sessions in next week');
+    return;
+  }
+  res.affectedSessions.forEach((s) => queueSessionDelta(res.nextWeek, s));
+  triggerRenderAll();
+  showToast(`Applied order to Week ${res.nextWeek.weekNumber || ''}`, {
+    actionLabel: 'Undo',
+    onAction: () => restoreWeekSessionsSnapshot(res.nextWeek, res.beforeSessions, `Restored W${res.nextWeek.weekNumber || ''} order`)
+  });
 }
 
 export function renderWeekAndDays() {
@@ -61,10 +242,9 @@ export function renderWeekAndDays() {
   const dayRow = document.getElementById('daySelectorRow');
   const chipsHtml = week.sessions.map((s, idx) => {
     const isSelected = idx === ctx.appState.selectedDayIndex;
-    const doneCount = s.exercises.filter((ex) => ex.logs && ex.logs.length > 0 && ex.logs.every((l) => l.done)).length;
-    const isAllDone = s.exercises.length > 0 && doneCount === s.exercises.length;
+    const isAllDone = isSessionCompleted(s);
     return `
-      <button type="button" onclick="handleDayChange(${idx})" class="day-chip ${isSelected ? 'active' : ''}" aria-pressed="${isSelected ? 'true' : 'false'}">
+      <button type="button" data-day-chip-idx="${idx}" data-day-locked="${isAllDone ? '1' : '0'}" onclick="handleDayChange(${idx})" class="day-chip ${isSelected ? 'active' : ''}" aria-pressed="${isSelected ? 'true' : 'false'}" title="${isAllDone ? 'Completed (locked on date)' : 'Tap to view • Hold to reorder'}">
         <span>${escapeHtml(s.dayShort)}</span>
         ${isAllDone ? `<span class="day-chip-check" aria-hidden="true">${icon('check', 13)}</span>` : ''}
       </button>
@@ -76,6 +256,8 @@ export function renderWeekAndDays() {
     : '<button id="addSaturdayChipBtn" type="button" onclick="openSaturdayModal()" class="day-chip bonus">+ Sat</button>';
 
   dayRow.innerHTML = chipsHtml + satChipHtml;
+  attachHorizontalChipReorder(dayRow, { onReorder: handleReorderSessionFromUI });
+  renderMoveDayBar(week);
 }
 
 export function handleWeekChange(weekId) {
@@ -88,6 +270,8 @@ export function handleWeekChange(weekId) {
 }
 
 export function handleDayChange(dayIdx) {
+  const dayRow = document.getElementById('daySelectorRow');
+  if (dayRow && Date.now() < Number(dayRow.dataset.suppressClickUntil || 0)) return;
   resetWorkoutEditState();
   ctx.appState.selectedDayIndex = dayIdx;
   persistNavState(true);
@@ -169,6 +353,7 @@ export function renderActiveSession() {
     `;
   } else {
     const nowMs = Date.now();
+    const curWeek = getCurrentWeek();
     container.innerHTML = session.exercises.map((ex, idx) => {
       const logs = ex.logs || [];
       const doneSets = logs.filter((l) => l.done).length;
@@ -178,6 +363,9 @@ export function renderActiveSession() {
       const isMobEx = !!ex.isMobility || /^MOB-/i.test(ex.libCode || '') || String(ex.target || '').toUpperCase() === 'MOBILITY';
       const isSelectedDel = isSessionEditMode && selectedDeleteIds.has(ex.id);
       const isQuickArmed = quickDeleteArmedId === ex.id && nowMs < quickDeleteArmedUntil;
+      const prevBest = (!isSessionEditMode && curWeek)
+        ? findPrevWeekBestForExercise(ctx.appState?.weeks, curWeek.id, session, ex)
+        : null;
 
       const quickSetPillsHtml = isSessionEditMode ? '' : logs.map((l, sIdx) => {
         const isLast = sIdx === logs.length - 1;
@@ -254,6 +442,7 @@ export function renderActiveSession() {
               <div class="ex-done-pill ${isComplete ? 'is-done' : ''}">${doneSets}/${totalSets} sets</div>
             </div>
           </div>
+          ${prevBest ? `<div class="ex-prev-best mono">Last wk: <strong>${escapeHtml(prevBest.text)}</strong></div>` : ''}
           ${quickSetPillsHtml ? `<div class="quick-sets-row">${quickSetPillsHtml}</div>` : ''}
           ${ex.note && !isSessionEditMode ? `<div class="ex-note-box"><strong class="note-strong">Note:</strong> ${escapeHtml(ex.note)}</div>` : ''}
           ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">${icon('note', 13)}<span>${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</span></div>` : ''}
@@ -383,8 +572,19 @@ export function quickToggleSet(exId, setIdx) {
   ex.logs[setIdx].done = !ex.logs[setIdx].done;
   ex.logs[setIdx].updatedAtMs = Date.now();
   ex.updatedAtMs = Date.now();
+  syncExercisePrescriptionFromLogs(ex);
   updateEstimated1RMFromExercise(ex);
   queueSessionDelta(week, session);
+
+  const prop = propagateExerciseLogToNextWeek(ctx.appState?.weeks, week, session, ex);
+  if (prop.changed) {
+    queueSessionDelta(prop.nextWeek, prop.targetSession);
+    showToast(`Logged • ${prop.summary}`, {
+      actionLabel: 'Undo',
+      onAction: () => restoreSingleNextWeekSession(prop.nextWeek, prop.beforeSession, `Restored W${prop.nextWeek.weekNumber || ''} session`)
+    });
+  }
+
   triggerRenderAll();
 
   if (ex.logs[setIdx].done && navigator.vibrate) navigator.vibrate(25);
@@ -599,6 +799,17 @@ export function openSetLoggerModal(exId) {
   document.getElementById('loggerExerciseName').textContent = ex.name;
   const loadText = ex.unit === 'BW' ? 'BW' : `${ex.load} kg`;
   document.getElementById('loggerPrescribedMeta').textContent = `Target: ${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} @ ${loadText}`;
+  const prevEl = document.getElementById('loggerPrevWeekMeta');
+  if (prevEl) {
+    const week = getCurrentWeek();
+    const prevBest = week ? findPrevWeekBestForExercise(ctx.appState?.weeks, week.id, session, ex) : null;
+    if (prevBest) {
+      prevEl.textContent = `Last wk best: ${prevBest.text}`;
+      prevEl.classList.remove('hidden');
+    } else {
+      prevEl.classList.add('hidden');
+    }
+  }
   document.getElementById('loggerTraineeNote').value = ex.traineeNote || '';
   const noteLabelEl = document.getElementById('loggerTraineeNoteLabel');
   if (noteLabelEl) noteLabelEl.textContent = `${clientName()}'s session notes`;
@@ -747,11 +958,21 @@ export function saveExerciseLogs() {
   ex.traineeNote = document.getElementById('loggerTraineeNote').value.trim();
   ex.updatedAtMs = now;
 
+  syncExercisePrescriptionFromLogs(ex);
   updateEstimated1RMFromExercise(ex);
   queueSessionDelta(week, session);
+  const prop = propagateExerciseLogToNextWeek(ctx.appState?.weeks, week, session, ex);
+  if (prop.changed) queueSessionDelta(prop.nextWeek, prop.targetSession);
   closeSetLoggerModal();
   triggerRenderAll();
-  showToast(`Saved logs for ${ex.name}`);
+  if (prop.changed) {
+    showToast(`Saved ${ex.name} • ${prop.summary}`, {
+      actionLabel: 'Undo',
+      onAction: () => restoreSingleNextWeekSession(prop.nextWeek, prop.beforeSession, `Restored W${prop.nextWeek.weekNumber || ''} session`)
+    });
+  } else {
+    showToast(`Saved logs for ${ex.name}`);
+  }
 }
 
 export function handleDeleteExerciseClick() {
@@ -778,7 +999,7 @@ export function handleDeleteExerciseClick() {
   queueSessionDelta(week, session);
   closeSetLoggerModal();
   triggerRenderAll();
-  showToast('Removed exercise from session');
+  syncStructureToNextWeekWithUndo(week, session, 'Removed exercise from session');
 }
 
 export function startSwapFromLogger(openAddModalFn) {
@@ -827,7 +1048,7 @@ export function reorderExerciseInSession(fromIdx, toIdx) {
   session.updatedAtMs = Date.now();
   queueSessionDelta(week, session);
   triggerRenderAll();
-  showToast('Reordered exercise');
+  syncStructureToNextWeekWithUndo(week, session, 'Reordered exercise');
 }
 
 export function quickEditExerciseField(exId, field, rawVal) {
@@ -869,6 +1090,7 @@ export function quickEditExerciseField(exId, field, rawVal) {
   } else if (field === 'reps') {
     const val = Math.max(1, Math.min(50, Math.round(Number(rawVal) || ex.reps || 1)));
     ex.reps = val;
+    ex.initialReps = val;
     ex.logs.forEach((l) => {
       if (!l.done) {
         l.reps = val;
@@ -883,6 +1105,7 @@ export function quickEditExerciseField(exId, field, rawVal) {
     }
     const val = Math.max(0, Math.round(parsed * 10) / 10);
     ex.load = val;
+    ex.initialLoad = val;
     ex.logs.forEach((l) => {
       if (!l.done) {
         l.load = val;
@@ -894,6 +1117,7 @@ export function quickEditExerciseField(exId, field, rawVal) {
     ex.unit = nextUnit;
     if (nextUnit === 'BW') {
       ex.load = 0;
+      ex.initialLoad = 0;
       ex.logs.forEach((l) => {
         if (!l.done) {
           l.load = 0;
@@ -908,6 +1132,8 @@ export function quickEditExerciseField(exId, field, rawVal) {
   ex.updatedAtMs = now;
   updateEstimated1RMFromExercise(ex);
   queueSessionDelta(week, session);
+  const prop = propagateExerciseLogToNextWeek(ctx.appState?.weeks, week, session, ex);
+  if (prop.changed) queueSessionDelta(prop.nextWeek, prop.targetSession);
   triggerRenderAll();
 }
 
@@ -923,6 +1149,7 @@ export function moveExerciseInSession(exId, delta) {
   session.exercises[targetIdx] = tmp;
   queueSessionDelta(week, session);
   triggerRenderAll();
+  syncStructureToNextWeekWithUndo(week, session, 'Reordered exercise');
 }
 
 export function quickDeleteExercise(exId) {
@@ -944,7 +1171,7 @@ export function quickDeleteExercise(exId) {
   selectedDeleteIds.delete(exId);
   queueSessionDelta(week, session);
   triggerRenderAll();
-  showToast('Removed exercise from session');
+  syncStructureToNextWeekWithUndo(week, session, 'Removed exercise from session');
 }
 
 export function handleBulkDeleteExercises() {
@@ -971,5 +1198,5 @@ export function handleBulkDeleteExercises() {
   isSessionEditMode = false;
   queueSessionDelta(week, session);
   triggerRenderAll();
-  showToast(`Removed ${count} exercise${count > 1 ? 's' : ''} from session`);
+  syncStructureToNextWeekWithUndo(week, session, `Removed ${count} exercise${count > 1 ? 's' : ''} from session`);
 }

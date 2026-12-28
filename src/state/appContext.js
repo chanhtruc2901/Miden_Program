@@ -10,20 +10,18 @@ import {
   defaultAnchorsForNewClient,
   buildBlankProgramState
 } from '../data/defaultProgram.js';
-import { DEFAULT_WEB_APP_URL, migrateWebAppUrl } from '../services/sheetsBridge.js';
 import {
   sanitizeWeeksData,
   recomputeAllAnchorStats,
   createSyncEngine
 } from '../services/syncEngine.js';
 
-export { DEFAULT_CLIENT_ID, DEFAULT_WEB_APP_URL };
+export { DEFAULT_CLIENT_ID };
 
 export const ctx = {
   clientRegistry: null,
   activeClientId: DEFAULT_CLIENT_ID,
   appState: null,
-  sheetConfig: null,
   customLibrary: [],
   remoteLibraryCache: [],
   syncEngine: null,
@@ -40,13 +38,48 @@ export function escapeHtml(str) {
 }
 
 let toastTimer = null;
-export function showToast(msg) {
+let pendingToastAction = null;
+let toastSeq = 0;
+
+export function invokeToastAction() {
+  const fn = pendingToastAction;
+  const seqAtClick = toastSeq;
+  pendingToastAction = null;
+  clearTimeout(toastTimer);
+  const el = document.getElementById('toastBanner');
+  if (typeof fn === 'function') {
+    try { fn(); } catch {}
+  }
+  if (el && toastSeq === seqAtClick) {
+    el.classList.remove('has-action');
+    el.classList.add('hidden');
+  }
+}
+
+export function showToast(msg, opts = {}) {
   const el = document.getElementById('toastBanner');
   if (!el) return;
-  el.textContent = msg;
-  el.classList.remove('hidden');
+  toastSeq += 1;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+
+  const actionLabel = opts && opts.actionLabel ? String(opts.actionLabel) : '';
+  const onAction = opts && typeof opts.onAction === 'function' ? opts.onAction : null;
+  if (actionLabel && onAction) {
+    pendingToastAction = onAction;
+    el.classList.add('has-action');
+    el.innerHTML = `<span class="toast-msg">${escapeHtml(msg)}</span><button type="button" onclick="invokeToastAction()" class="toast-action-btn">${escapeHtml(actionLabel)}</button>`;
+  } else {
+    pendingToastAction = null;
+    el.classList.remove('has-action');
+    el.textContent = String(msg == null ? '' : msg);
+  }
+  el.classList.remove('hidden');
+  const duration = Number(opts?.durationMs) || (onAction ? 5200 : 2800);
+  toastTimer = setTimeout(() => {
+    pendingToastAction = null;
+    el.classList.remove('has-action');
+    el.classList.add('hidden');
+  }, duration);
 }
 
 export function getDefaultClientRegistry() {
@@ -79,30 +112,6 @@ export function makeClientId(name) {
     id = `${base}-${Math.random().toString(36).slice(2, 6)}`;
   }
   return id;
-}
-
-export function defaultSheetConfigFor(clientId) {
-  return {
-    webAppUrl: clientId === DEFAULT_CLIENT_ID ? DEFAULT_WEB_APP_URL : '',
-    programTab: '',
-    targetTab: ''
-  };
-}
-
-export function loadSheetConfigFor(clientId = ctx.activeClientId) {
-  const stored = idbStore.getSheetConfig(clientId);
-  if (!stored || typeof stored !== 'object') return defaultSheetConfigFor(clientId);
-  const url = clientId === DEFAULT_CLIENT_ID ? migrateWebAppUrl(stored.webAppUrl) : String(stored.webAppUrl || '').trim();
-  return {
-    webAppUrl: url,
-    programTab: String(stored.programTab || '').trim(),
-    targetTab: String(stored.targetTab || '').trim()
-  };
-}
-
-export async function saveSheetConfigFor(cfg, clientId = ctx.activeClientId) {
-  await idbStore.saveSheetConfig(clientId, cfg);
-  if (clientId === ctx.activeClientId) ctx.sheetConfig = cfg;
 }
 
 export function finalizeLoadedState(state) {
@@ -342,7 +351,6 @@ export async function initAppContext({ onRenderAll, onRenderSyncStatus }) {
   ctx.clientRegistry = reg;
   ctx.activeClientId = reg.clients.some((c) => c.id === reg.activeClientId) ? reg.activeClientId : reg.clients[0].id;
   ctx.appState = loadClientStateFor(ctx.activeClientId);
-  ctx.sheetConfig = loadSheetConfigFor(ctx.activeClientId);
   ctx.customLibrary = idbStore.getCustomExercises(true);
   ctx.remoteLibraryCache = idbStore.getRemoteLibrary();
 
