@@ -186,33 +186,179 @@ export function inferDefaultsFromLibraryItem(item) {
   };
 }
 
+export function inferEquipmentBucket(item) {
+  if (!item) return 'BODYWEIGHT';
+  const explicit = String(item.equipment || '').trim().toUpperCase();
+  if (['BARBELL', 'DUMBBELL', 'KETTLEBELL', 'CABLE', 'MACHINE', 'BAND', 'BODYWEIGHT'].includes(explicit)) {
+    return explicit;
+  }
+  const text = `${item.name || ''} ${item.group || ''} ${item.primary || ''}`;
+  if (/(barbell|\bbb\b|trap bar|ez[- ]bar|smith|landmine|back squat|front squat|deadlift|hip thrust)/i.test(text) && !/(dumbbell|\bdb\b|kettlebell|\bkb\b|cable|machine|band)/i.test(text)) {
+    if (/(cable|pulldown|row machine|leg press|hack|abduction|adductor|extension machine|curl machine|pec deck|assisted)/i.test(text)) return 'MACHINE';
+    if (/(barbell|\bbb\b|trap bar|ez[- ]bar|landmine|back squat|front squat|conventional deadlift|sumo deadlift|romanian deadlift|rdl|bench press)/i.test(text)) return 'BARBELL';
+  }
+  if (/(kettlebell|\bkb\b|turkish get-up)/i.test(text)) return 'KETTLEBELL';
+  if (/(dumbbell|\bdb\b|goblet)/i.test(text)) return 'DUMBBELL';
+  if (/(cable|rope pushdown|face pull|woodchop|pallof)/i.test(text)) return 'CABLE';
+  if (/(machine|leg press|hack squat|smith|pulldown|chest-supported|pec deck|abduction|adductor|leg extension|leg curl|seated calf|ergometer|skierg|rower|air bike|assault|sled)/i.test(text)) return 'MACHINE';
+  if (/(band|elastic|monster walk|clamshell band)/i.test(text)) return 'BAND';
+  if (/(barbell|\bbb\b|trap bar|ez[- ]bar|landmine|back squat|front squat|rdl|deadlift|bench press|overhead press|hip thrust)/i.test(text)) return 'BARBELL';
+  return 'BODYWEIGHT';
+}
+
+export function inferResistanceCurveBucket(item) {
+  if (!item) return 'EXCLUDED';
+  if (isLibraryMobilityItem(item) || isLibraryConditioningItem(item) || isLibraryPlyoItem(item)) {
+    return 'EXCLUDED';
+  }
+  const rawProfile = String(item.profile || '').trim();
+  if (rawProfile) {
+    if (
+      /isometric|ballistic|ssc|mobility|air resistance|fluid|dynamic instability|anti-extension|anti-rotation|locomotion|waves|concentric-only|braking|\bcod\b/i.test(rawProfile)
+      && !/short-length\s*\(ckc\)/i.test(rawProfile)
+    ) {
+      return 'EXCLUDED';
+    }
+    if (/long-length|long-to-mid|lengthened|eccentric/i.test(rawProfile)) return 'LENGTHENED';
+    if (/short-length/i.test(rawProfile)) return 'SHORTENED';
+    if (/mid-length|mid-to-short|constant tension|accommodating|ascending|rotational/i.test(rawProfile)) return 'MID';
+  }
+  const name = String(item.name || '');
+  if (/(RDL|ROMANIAN|DEADLIFT|SQUAT|LUNGE|SPLIT SQUAT|STEP-UP|LEG PRESS|BENCH PRESS|INCLINE|CHEST FLY|PULLOVER|\bDIP\b|OVERHEAD EXT|GOOD MORNING)/i.test(name)) {
+    return 'LENGTHENED';
+  }
+  if (/(HIP THRUST|GLUTE BRIDGE|KICKBACK|ABDUCTION|LEG EXTENSION|LEG CURL|LATERAL RAISE|REAR DELT|BICEP|CURL|PUSH-?DOWN|CALF|LEG RAISE|CRUNCH|DRAGON FLAG|HIP EXTENSION)/i.test(name)) {
+    return 'SHORTENED';
+  }
+  if (/(PLANK|DEAD BUG|BIRD DOG|HOLLOW|CARRY|SLED|JUMP|HOP|BOUND|THROW|SLAM|SPRINT|ROWER|ERG)/i.test(name)) {
+    return 'EXCLUDED';
+  }
+  return 'MID';
+}
+
+function applyOverrideOnBase(baseItem, overrideItem) {
+  const merged = { ...baseItem };
+  if (overrideItem.videoUrl !== undefined) merged.videoUrl = String(overrideItem.videoUrl || '').trim();
+  if (overrideItem.customCue !== undefined) merged.customCue = String(overrideItem.customCue || '').trim();
+  if (overrideItem.notes !== undefined) merged.notes = String(overrideItem.notes || '').trim();
+  if (overrideItem.equipment !== undefined && overrideItem.equipment) merged.equipment = overrideItem.equipment;
+  merged.isCustom = false;
+  merged.isBuiltInOverride = true;
+  merged.hasCustomVideo = !!merged.videoUrl;
+  merged.updatedAtMs = Math.max(Number(baseItem.updatedAtMs) || 0, Number(overrideItem.updatedAtMs) || 0);
+  return merged;
+}
+
 export function mergeLibraryLists(customList, remoteList, baseList = getLoadedBaseLibrary()) {
-  const activeCustom = (Array.isArray(customList) ? customList : []).filter(item => item && item.code && !item.deletedAtMs);
+  const baseArr = Array.isArray(baseList) ? baseList : [];
+  const remoteArr = Array.isArray(remoteList) ? remoteList : [];
+  const activeCustom = (Array.isArray(customList) ? customList : []).filter((item) => item && item.code && !item.deletedAtMs);
+
+  const baseByKey = new Map();
+  baseArr.forEach((item) => {
+    if (!item || !item.code) return;
+    baseByKey.set(String(item.code).trim().toUpperCase(), item);
+  });
+  remoteArr.forEach((item) => {
+    if (!item || !item.code) return;
+    const key = String(item.code).trim().toUpperCase();
+    if (!baseByKey.has(key)) baseByKey.set(key, item);
+  });
+
   const seen = new Set();
   const merged = [];
-  [...activeCustom, ...(Array.isArray(remoteList) ? remoteList : []), ...(Array.isArray(baseList) ? baseList : [])].forEach(item => {
+
+  // Process custom & override records first so custom-only items sit at top and overrides enrich built-in items
+  activeCustom.forEach((item) => {
+    const key = String(item.code).trim().toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (item.isOverride || baseByKey.has(key)) {
+      const base = baseByKey.get(key);
+      if (base) {
+        merged.push(applyOverrideOnBase(base, item));
+        return;
+      }
+    }
+    merged.push(item);
+  });
+
+  remoteArr.forEach((item) => {
     if (!item || !item.code) return;
     const key = String(item.code).trim().toUpperCase();
     if (seen.has(key)) return;
     seen.add(key);
     merged.push(item);
   });
+
+  baseArr.forEach((item) => {
+    if (!item || !item.code) return;
+    const key = String(item.code).trim().toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(item);
+  });
+
   return merged;
+}
+
+let lastIndexSig = '';
+let cachedIndexedItems = [];
+
+function buildLibrarySignature(customList, remoteList, baseList) {
+  const cArr = Array.isArray(customList) ? customList : [];
+  const rArr = Array.isArray(remoteList) ? remoteList : [];
+  const bArr = Array.isArray(baseList) ? baseList : [];
+  let cSig = `${cArr.length}:`;
+  for (let i = 0; i < cArr.length; i++) {
+    const it = cArr[i];
+    if (!it) continue;
+    cSig += `${it.code || ''}|${it.updatedAtMs || 0}|${it.deletedAtMs || 0}|${it.videoUrl ? 1 : 0};`;
+  }
+  return `${cSig}#r${rArr.length}#b${bArr.length}`;
+}
+
+export function getIndexedLibraryItems(customList, remoteList, baseList = getLoadedBaseLibrary()) {
+  const sig = buildLibrarySignature(customList, remoteList, baseList);
+  if (sig === lastIndexSig && cachedIndexedItems.length > 0) {
+    return cachedIndexedItems;
+  }
+  const merged = mergeLibraryLists(customList, remoteList, baseList);
+  cachedIndexedItems = merged.map((item) => {
+    const isMob = isLibraryMobilityItem(item);
+    const isCon = !isMob && isLibraryConditioningItem(item);
+    const isPly = !isMob && !isCon && isLibraryPlyoItem(item);
+    const typeBucket = isMob ? 'MOBILITY' : (isCon ? 'CONDITIONING' : (isPly ? 'PLYO' : 'RESISTANCE'));
+    return {
+      ...item,
+      _typeBucket: typeBucket,
+      _equipBucket: inferEquipmentBucket(item),
+      _curveBucket: inferResistanceCurveBucket(item),
+      _groupBucket: mapLibraryGroupBucket(item),
+      _hasVideo: !!String(item.videoUrl || '').trim(),
+      _searchHay: normalizeSearchText([
+        item.code, item.name, item.primary, item.syn1, item.syn2,
+        item.group, item.goal, item.audience, item.bio, item.cue, item.customCue, item.kw
+      ].join(' '))
+    };
+  });
+  lastIndexSig = sig;
+  return cachedIndexedItems;
 }
 
 export function findLibraryEntryInList(ex, allItems) {
   if (!ex || !Array.isArray(allItems) || allItems.length === 0) return null;
   if (ex.libCode) {
-    const byCode = allItems.find(i => i.code === ex.libCode);
+    const byCode = allItems.find((i) => i.code === ex.libCode);
     if (byCode) return byCode;
   }
   const upper = String(ex.name || '').trim().toUpperCase();
   if (!upper) return null;
-  const byName = allItems.find(i => String(i.name || '').trim().toUpperCase() === upper);
+  const byName = allItems.find((i) => String(i.name || '').trim().toUpperCase() === upper);
   if (byName) return byName;
   const aliasCode = LEGACY_LIB_ALIAS[upper];
   if (aliasCode) {
-    return allItems.find(i => i.code === aliasCode) || null;
+    return allItems.find((i) => i.code === aliasCode) || null;
   }
   return null;
 }

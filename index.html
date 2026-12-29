@@ -335,6 +335,13 @@
                 <span class="note-strong">Coach Note:</span> <span id="loggerCoachNoteText"></span>
             </div>
 
+            <div class="logger-ref-bar">
+                <button id="loggerDemoVideoBtn" type="button" onclick="openLoggerVideoDemo()" class="btn-soft logger-demo-btn">
+                    <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    <span>Find / Attach Demo Video</span>
+                </button>
+            </div>
+
             <details id="loggerCueDetails" class="hidden logger-cue-details">
                 <summary>Technique Cues &amp; Biomechanics (<span id="loggerCueCode" class="mono"></span>)</summary>
                 <div id="loggerCueBody" class="cue-body"></div>
@@ -398,10 +405,13 @@
 
                 <div class="lib-filter-row no-scrollbar" role="group" aria-label="Filter exercise type">
                     <button id="libTypeALL" type="button" onclick="setLibTypeFilter('ALL')" class="lib-chip active" aria-pressed="true">All</button>
+                    <button id="libTypeFAVORITES" type="button" onclick="setLibTypeFilter('FAVORITES')" class="lib-chip" aria-pressed="false">★ Fav (0)</button>
+                    <button id="libTypeRECENT" type="button" onclick="setLibTypeFilter('RECENT')" class="lib-chip" aria-pressed="false">Recent</button>
                     <button id="libTypeRESISTANCE" type="button" onclick="setLibTypeFilter('RESISTANCE')" class="lib-chip" aria-pressed="false">Resistance (133)</button>
                     <button id="libTypeMOBILITY" type="button" onclick="setLibTypeFilter('MOBILITY')" class="lib-chip" aria-pressed="false">Mobility (56)</button>
                     <button id="libTypeCONDITIONING" type="button" onclick="setLibTypeFilter('CONDITIONING')" class="lib-chip" aria-pressed="false">Conditioning (29)</button>
                     <button id="libTypePLYO" type="button" onclick="setLibTypeFilter('PLYO')" class="lib-chip" aria-pressed="false">Plyo (20)</button>
+                    <button id="libTypeVIDEO" type="button" onclick="setLibTypeFilter('VIDEO')" class="lib-chip" aria-pressed="false">Video (0)</button>
                     <button id="libTypeCUSTOM" type="button" onclick="setLibTypeFilter('CUSTOM')" class="lib-chip" aria-pressed="false">Saved</button>
                 </div>
 
@@ -432,6 +442,25 @@
                         <option value="PRESET:women40">Women 40+ &amp; Bone Health</option>
                         <option value="PRESET:rehab">Injury Rehab &amp; Return</option>
                         <option value="PRESET:runner">Runners &amp; Flat Feet</option>
+                    </select>
+                </div>
+
+                <div class="grid-2">
+                    <select id="libCurveFilter" onchange="renderLibraryPicker()" class="field-select" aria-label="Filter by resistance curve">
+                        <option value="ALL">All Curves</option>
+                        <option value="LENGTHENED">Lengthened (L)</option>
+                        <option value="MID">Mid-Range (M)</option>
+                        <option value="SHORTENED">Shortened (S)</option>
+                    </select>
+                    <select id="libEquipFilter" onchange="renderLibraryPicker()" class="field-select" aria-label="Filter by equipment">
+                        <option value="ALL">All Equipment</option>
+                        <option value="BARBELL">Barbell</option>
+                        <option value="DUMBBELL">Dumbbell</option>
+                        <option value="KETTLEBELL">Kettlebell</option>
+                        <option value="CABLE">Cable</option>
+                        <option value="MACHINE">Machine / Erg</option>
+                        <option value="BAND">Band</option>
+                        <option value="BODYWEIGHT">Bodyweight</option>
                     </select>
                 </div>
 
@@ -532,6 +561,11 @@
                     <input id="newExNote" type="text" placeholder="e.g., Extra upper glute finisher…" class="field-input">
                 </div>
 
+                <div>
+                    <label for="newExVideoUrl" class="form-label">Demo Video URL (optional)</label>
+                    <input id="newExVideoUrl" type="url" placeholder="YouTube / Shorts / Vimeo / Drive / MP4 URL" class="field-input" autocomplete="off">
+                </div>
+
                 <button id="manualConfirmBtn" type="button" onclick="confirmAddExercise()" class="btn-full-primary">Add to Today's Session</button>
             </div>
         </div>
@@ -622,7 +656,7 @@
 
             <!-- App Version & Cache Refresh -->
             <div class="backup-footer-row">
-                <span class="backup-label">App Version: <strong id="appVersionBadge" class="mono">MiTrack v9.3</strong></span>
+                <span class="backup-label">App Version: <strong id="appVersionBadge" class="mono">MiTrack v9.4</strong></span>
                 <div class="backup-actions">
                     <button type="button" onclick="forceRefreshApp()" class="btn-outline backup-btn">Update App</button>
                 </div>
@@ -784,6 +818,46 @@
             <div class="nutri-modal-actions">
                 <button type="button" onclick="closeShareCardModal()" class="btn btn-secondary">Close</button>
                 <button type="button" onclick="downloadEditorialCardPng()" class="btn btn-primary">Download PNG (2×)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 8: EXERCISE DEMO VIDEO & COACH LINK EDITOR -->
+    <div id="videoDemoModal" class="hidden modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="videoDemoTitle" aria-hidden="true" onclick="if(event.target===this) closeVideoDemoModal()">
+        <div class="modal-sheet stack-md video-demo-sheet" tabindex="-1">
+            <div class="card-header-row">
+                <div class="min-w-0">
+                    <p id="videoDemoSub" class="eyebrow kicker-tan mono">DEMO VIDEO</p>
+                    <h3 id="videoDemoTitle" class="section-h2 section-h2-md">Exercise Demo</h3>
+                </div>
+                <button type="button" onclick="closeVideoDemoModal()" class="modal-close" aria-label="Close demo video">
+                    <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+
+            <div id="videoDemoPlayerHost"></div>
+
+            <div id="videoDemoMetaBox" class="hidden video-meta-box"></div>
+
+            <div class="card-header-row wrap-row">
+                <button id="videoDemoEditorToggleBtn" type="button" onclick="toggleVideoEditor()" class="btn btn-secondary" aria-expanded="false">Attach Link / Cue</button>
+                <button id="videoDemoRemoveBtn" type="button" onclick="removeExerciseVideoLink()" class="hidden btn-danger">Remove Link</button>
+            </div>
+
+            <div id="videoDemoEditorBox" class="hidden video-editor-box stack-sm">
+                <div>
+                    <label for="videoDemoUrlInput" class="form-label">Demo Video URL</label>
+                    <input id="videoDemoUrlInput" type="url" oninput="handleVideoUrlDraftInput(this.value)" placeholder="https://youtube.com/watch?v=… or Shorts / Vimeo / Drive / MP4" class="field-input" autocomplete="off">
+                    <p id="videoDemoUrlStatus" class="video-url-status">Paste YouTube, Shorts, Vimeo, Drive, MP4, IG, or TikTok URL</p>
+                </div>
+                <div>
+                    <label for="videoDemoCueInput" class="form-label">Coach Cue Override (optional, library exercises)</label>
+                    <textarea id="videoDemoCueInput" class="field-input video-cue-textarea" placeholder="Add your personal coaching cue synced across devices…"></textarea>
+                </div>
+                <div class="video-editor-actions">
+                    <button type="button" onclick="toggleVideoEditor(false)" class="btn btn-secondary">Cancel</button>
+                    <button type="button" onclick="saveExerciseVideoLink()" class="btn btn-primary">Save &amp; Sync</button>
+                </div>
             </div>
         </div>
     </div>

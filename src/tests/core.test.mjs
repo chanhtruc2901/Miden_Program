@@ -909,17 +909,158 @@ test('programAdaptation reorders fixed-date sessions with completed lock, moves 
   assert.equal(clonedOver.sessions[0].exercises[0].load, 72.5);
 });
 
-test('index.html completely removes Google Sheets UI while keeping pure Supabase Cloud & v9.3 controls', () => {
+test('index.html completely removes Google Sheets UI while keeping pure Supabase Cloud & v9.4 controls', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(!html.includes('sheetWebAppUrl'), 'Apps Script URL input must be removed');
   assert.ok(!html.includes('exportReportToSheetBtn'), 'Export to Sheet button must be removed');
   assert.ok(!html.includes('clientSheetMode'), 'Client Sheet mode selector must be removed');
   assert.ok(!html.includes('smartScanPreviewBox'), 'Smart Scan preview box must be removed');
-  assert.ok(html.includes('MiTrack v9.3'), 'Version badge must show MiTrack v9.3');
+  assert.ok(html.includes('MiTrack v9.4'), 'Version badge must show MiTrack v9.4');
   assert.ok(html.includes('loggerPrevWeekMeta'), 'Set Logger must include Last wk meta element');
   assert.ok(html.includes('workoutMoveDayBar'), 'Workout view must include Move Day bar');
   assert.ok(html.includes('+ Clone Week (Best Logged)'), 'Planner clone button must use Best Logged label');
 });
+
+test('videoEmbed parses YouTube/Shorts/Vimeo/Drive/MP4/IG/TikTok and rejects unsafe URLs', async () => {
+  const { parseExerciseVideoUrl, buildYoutubeDemoSearchUrl, hasUsableVideoUrl } = await import('../services/videoEmbed.js');
+
+  const yt = parseExerciseVideoUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s');
+  assert.equal(yt.ok, true);
+  assert.equal(yt.provider, 'youtube');
+  assert.equal(yt.canEmbed, true);
+  assert.equal(yt.isVertical, false);
+  assert.equal(yt.startSec, 90);
+  assert.ok(yt.embedUrl.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ') && yt.embedUrl.includes('start=90'));
+
+  const shortLink = parseExerciseVideoUrl('https://youtu.be/dQw4w9WgXcQ?t=45');
+  assert.equal(shortLink.ok, true);
+  assert.equal(shortLink.startSec, 45);
+
+  const shorts = parseExerciseVideoUrl('https://youtube.com/shorts/abc123XYZ_-');
+  assert.equal(shorts.ok, true);
+  assert.equal(shorts.isVertical, true);
+  assert.equal(shorts.canEmbed, true);
+
+  const vimeo = parseExerciseVideoUrl('https://vimeo.com/123456789');
+  assert.equal(vimeo.ok, true);
+  assert.equal(vimeo.provider, 'vimeo');
+  assert.ok(vimeo.embedUrl.includes('player.vimeo.com/video/123456789'));
+
+  const drive = parseExerciseVideoUrl('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing');
+  assert.equal(drive.ok, true);
+  assert.equal(drive.provider, 'drive');
+  assert.ok(drive.embedUrl.endsWith('/preview'));
+
+  const mp4 = parseExerciseVideoUrl('https://cdn.example.com/demos/hip-thrust.mp4');
+  assert.equal(mp4.ok, true);
+  assert.equal(mp4.isDirectVideo, true);
+
+  const ig = parseExerciseVideoUrl('https://www.instagram.com/reel/Cx123/');
+  assert.equal(ig.ok, true);
+  assert.equal(ig.provider, 'instagram');
+  assert.equal(ig.canEmbed, false);
+
+  const tt = parseExerciseVideoUrl('https://www.tiktok.com/@coach/video/712345');
+  assert.equal(tt.ok, true);
+  assert.equal(tt.provider, 'tiktok');
+  assert.equal(tt.canEmbed, false);
+
+  assert.equal(parseExerciseVideoUrl('javascript:alert(1)').ok, false);
+  assert.equal(parseExerciseVideoUrl('not-a-url').ok, false);
+  assert.ok(buildYoutubeDemoSearchUrl('Hip Thrust').includes('youtube.com/results?search_query='));
+  assert.equal(hasUsableVideoUrl({ videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }), true);
+  assert.equal(hasUsableVideoUrl({ videoUrl: 'javascript:void(0)' }), false);
+});
+
+test('libraryMeta V3.5 pre-indexes search, infers equipment/curves, and merges overrides non-destructively', async () => {
+  const {
+    inferEquipmentBucket,
+    inferResistanceCurveBucket,
+    mergeLibraryLists,
+    getIndexedLibraryItems
+  } = await import('../data/libraryMeta.js');
+  const baseLib = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/exerciseLibraryV3.json'), 'utf8'));
+  const hipThrust = baseLib.find((i) => i.code === 'EX-15');
+  assert.ok(hipThrust, 'EX-15 Hip Thrust must exist');
+
+  const override = {
+    code: 'EX-15',
+    isOverride: true,
+    videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+    customCue: 'Posterior pelvic tilt at lockout',
+    updatedAtMs: Date.now()
+  };
+  const merged = mergeLibraryLists([override], [], baseLib);
+  const enriched = merged.find((i) => i.code === 'EX-15');
+  assert.equal(enriched.isBuiltInOverride, true);
+  assert.equal(enriched.isCustom, false);
+  assert.equal(enriched.videoUrl, 'https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(enriched.customCue, 'Posterior pelvic tilt at lockout');
+  assert.equal(enriched.bio, hipThrust.bio, 'Built-in biomechanics must be preserved');
+  assert.equal(enriched.cue, hipThrust.cue, 'Built-in cues must be preserved');
+
+  const indexed = getIndexedLibraryItems([override], [], baseLib);
+  const idxHip = indexed.find((i) => i.code === 'EX-15');
+  assert.equal(idxHip._hasVideo, true);
+  assert.ok(idxHip._searchHay.includes('posterior pelvic tilt'));
+  assert.equal(inferEquipmentBucket({ name: 'Dumbbell Romanian Deadlift' }), 'DUMBBELL');
+  assert.equal(inferEquipmentBucket({ name: 'Cable Glute Kickback' }), 'CABLE');
+  assert.equal(inferEquipmentBucket({ name: 'Bodyweight Push-Up' }), 'BODYWEIGHT');
+  assert.equal(inferResistanceCurveBucket({ name: 'Barbell RDL', profile: 'Long-length (Bottom-heavy)' }), 'LENGTHENED');
+  assert.equal(inferResistanceCurveBucket({ name: 'Hip Thrust', profile: 'Short-length (Top-heavy)' }), 'SHORTENED');
+});
+
+test('portionMockup renders proportional SVG plates, snack layout, 4 hand SVGs, and scaled combos', async () => {
+  const { renderVisualPlateSvg, renderHandSizeGridHtml, buildMealMockupIdea } = await import('../features/nutrition/portionMockup.js');
+  const { renderMealPlanCardHtml } = await import('../features/export/editorialCard.js');
+
+  const plateHtml = renderVisualPlateSvg({ protein: 1.5, carb: 2, veggie: 1.5, fat: 1, fruit: 0.5, dairy: 0 }, { swapMediumFat: true });
+  assert.ok(plateHtml.includes('<svg') && plateHtml.includes('1.5P') && plateHtml.includes('2C') && plateHtml.includes('1.5V'));
+  assert.ok(plateHtml.includes('0.5F') && plateHtml.includes('ADJUSTED -0.5 FAT'));
+
+  const snackHtml = renderVisualPlateSvg({ protein: 0, carb: 1, veggie: 0, fat: 0, fruit: 1, dairy: 1 }, { isSnack: true, dairyUnit: 'scoop' });
+  assert.ok(snackHtml.includes('Snack Bowl') && snackHtml.includes('1D'));
+
+  const handsHtml = renderHandSizeGridHtml();
+  assert.ok(handsHtml.includes('1 Palm') && handsHtml.includes('1 Cupped Hand') && handsHtml.includes('1 Fist') && handsHtml.includes('1 Thumb'));
+
+  const lunch = { id: 'lunch', name: 'Lunch', dairyUnit: 'scoop', portions: { protein: 1.5, carb: 1.5, veggie: 1.5, fat: 1, fruit: 0, dairy: 0 } };
+  const idea0 = buildMealMockupIdea(lunch, { ideaIndex: 0, swapMediumFat: false });
+  const ideaSwap = buildMealMockupIdea(lunch, { ideaIndex: 0, swapMediumFat: true });
+  assert.equal(idea0.total, 4);
+  assert.ok(idea0.items.some((it) => it.text.includes('chicken breast')));
+  assert.ok(ideaSwap.title.includes('Med-Fat') && ideaSwap.items.some((it) => it.text.includes('reduced -0.5')));
+
+  const plan = nutritionEngine.getDailyPlan('be-mi');
+  const shareHtml = renderMealPlanCardHtml(plan, 'Bé Mi');
+  assert.ok(shareHtml.includes('ed-plate-strip') && shareHtml.includes('Sample:'));
+  assert.ok(!/AIDENCOACH|MOMENTUM/i.test(shareHtml));
+});
+
+test('idbStore library_prefs and index.html #videoDemoModal WAI-ARIA + CSS token parity pass', async () => {
+  const idb = await import('../storage/idbStore.js');
+  idb.resetMemoryCacheForTests();
+  assert.deepEqual(idb.getLibraryPrefs(), { favorites: [], recents: [] });
+  await idb.saveLibraryPrefs({ favorites: ['EX-15', 'EX-15', 'EX-11'], recents: ['EX-15', 'EX-01'] });
+  assert.deepEqual(idb.getLibraryPrefs(), { favorites: ['EX-15', 'EX-11'], recents: ['EX-15', 'EX-01'] });
+
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  assert.ok(html.includes('id="videoDemoModal"'), '#videoDemoModal must exist');
+  assert.ok(html.includes('libTypeFAVORITES') && html.includes('libCurveFilter') && html.includes('libEquipFilter'));
+
+  const newHandlers = ['openVideoDemoModal', 'closeVideoDemoModal', 'toggleVideoEditor', 'handleVideoUrlDraftInput', 'saveExerciseVideoLink', 'removeExerciseVideoLink', 'openLoggerVideoDemo', 'toggleLibFavorite', 'loadMoreLibraryItems', 'openEditCustomExercise', 'studioOpenVideoDemo', 'studioLibCurveFilter'];
+  newHandlers.forEach((h) => assert.ok(mainJs.includes(h), `Handler ${h} must be exposed in src/main.js`));
+
+  const appCss = fs.readFileSync(path.join(ROOT, 'src/styles/app.css'), 'utf8');
+  const nutriCss = fs.readFileSync(path.join(ROOT, 'src/styles/nutrition.css'), 'utf8');
+  const tokensCss = fs.readFileSync(path.join(ROOT, 'src/styles/tokens.css'), 'utf8');
+  assert.ok(!/transition\s*:\s*all\b/.test(appCss + nutriCss), 'Never use transition: all');
+  ['--plate-ceramic', '--plate-rim', '--plate-protein', '--plate-carb', '--plate-veg', '--plate-fat'].forEach((tok) => {
+    assert.ok(tokensCss.includes(tok), `Missing token ${tok}`);
+  });
+});
+
 
 
 

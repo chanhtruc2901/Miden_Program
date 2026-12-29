@@ -115,24 +115,80 @@ async function idbDelete(storeName, key) {
   } catch {}
 }
 
+const lsMirrorTimers = new Map();
+const lsMirrorGetters = new Map();
+let lsFlushBound = false;
+
+export function flushLsMirrors() {
+  const ls = getLocalStorage();
+  if (!ls) return;
+  for (const [lsKey, timer] of lsMirrorTimers.entries()) {
+    clearTimeout(timer);
+    lsMirrorTimers.delete(lsKey);
+  }
+  for (const [lsKey, getter] of lsMirrorGetters.entries()) {
+    lsMirrorGetters.delete(lsKey);
+    try {
+      const val = getter();
+      ls.setItem(lsKey, JSON.stringify(val));
+    } catch {}
+  }
+}
+
+function bindLsFlushListeners() {
+  if (lsFlushBound || typeof window === 'undefined') return;
+  lsFlushBound = true;
+  try {
+    window.addEventListener('pagehide', flushLsMirrors);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushLsMirrors();
+      });
+    }
+  } catch {}
+}
+
+function scheduleLsMirror(lsKey, getter) {
+  const ls = getLocalStorage();
+  if (!ls || !lsKey || typeof getter !== 'function') return;
+  // Keep deterministic synchronous mirror in Node unit tests (no window)
+  if (typeof window === 'undefined') {
+    try { ls.setItem(lsKey, JSON.stringify(getter())); } catch {}
+    return;
+  }
+  bindLsFlushListeners();
+  lsMirrorGetters.set(lsKey, getter);
+  if (lsMirrorTimers.has(lsKey)) clearTimeout(lsMirrorTimers.get(lsKey));
+  const timer = setTimeout(() => {
+    lsMirrorTimers.delete(lsKey);
+    const fn = lsMirrorGetters.get(lsKey);
+    lsMirrorGetters.delete(lsKey);
+    if (!fn) return;
+    try { ls.setItem(lsKey, JSON.stringify(fn())); } catch {}
+  }, 1200);
+  lsMirrorTimers.set(lsKey, timer);
+}
+
 async function loadAllIntoMemory(db) {
   if (!db) return;
-  const kvKeys = await db.getAllKeys('kv');
-  for (const k of kvKeys) {
-    mem.kv.set(String(k), await db.get('kv', k));
-  }
-  const ncKeys = await db.getAllKeys('nutritionConfigs');
-  for (const k of ncKeys) {
-    mem.nutritionConfigs.set(String(k), await db.get('nutritionConfigs', k));
-  }
-  const nlKeys = await db.getAllKeys('nutritionLogs');
-  for (const k of nlKeys) {
-    mem.nutritionLogs.set(String(k), await db.get('nutritionLogs', k));
-  }
-  const custom = await db.get('customExercises', 'default');
+  const tx = db.transaction(['kv', 'nutritionConfigs', 'nutritionLogs', 'customExercises', 'outbox'], 'readonly');
+  const [kvKeys, kvVals, ncKeys, ncVals, nlKeys, nlVals, custom, outboxRows] = await Promise.all([
+    tx.objectStore('kv').getAllKeys(),
+    tx.objectStore('kv').getAll(),
+    tx.objectStore('nutritionConfigs').getAllKeys(),
+    tx.objectStore('nutritionConfigs').getAll(),
+    tx.objectStore('nutritionLogs').getAllKeys(),
+    tx.objectStore('nutritionLogs').getAll(),
+    tx.objectStore('customExercises').get('default'),
+    tx.objectStore('outbox').getAll()
+  ]);
+  await tx.done;
+
+  kvKeys.forEach((k, i) => mem.kv.set(String(k), kvVals[i]));
+  ncKeys.forEach((k, i) => mem.nutritionConfigs.set(String(k), ncVals[i]));
+  nlKeys.forEach((k, i) => mem.nutritionLogs.set(String(k), nlVals[i]));
   if (Array.isArray(custom)) mem.customExercises = custom;
 
-  const outboxRows = await db.getAll('outbox');
   mem.outbox.clear();
   for (const row of outboxRows) {
     if (row && row.id) mem.outbox.set(row.id, row);
@@ -264,12 +320,7 @@ export async function saveState(clientId, state) {
   const id = clientId || DEFAULT_CLIENT_ID;
   mem.kv.set(`state__${id}`, state);
   await idbPut('kv', state, `state__${id}`);
-  const ls = getLocalStorage();
-  if (ls) {
-    try {
-      ls.setItem(stateKeyFor(id), JSON.stringify(state));
-    } catch {}
-  }
+  scheduleLsMirror(stateKeyFor(id), () => mem.kv.get(`state__${id}`));
 }
 
 export function getClientRegistry() {
@@ -278,10 +329,7 @@ export function getClientRegistry() {
 
 export async function saveClientRegistry(reg) {
   await setKv('clients_registry', reg);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(LEGACY_KEYS.CLIENTS, JSON.stringify(reg)); } catch {}
-  }
+  scheduleLsMirror(LEGACY_KEYS.CLIENTS, () => mem.kv.get('clients_registry'));
 }
 
 export function getNavState() {
@@ -290,10 +338,7 @@ export function getNavState() {
 
 export async function saveNavState(nav) {
   await setKv('nav_state', nav);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(LEGACY_KEYS.NAV, JSON.stringify(nav)); } catch {}
-  }
+  scheduleLsMirror(LEGACY_KEYS.NAV, () => mem.kv.get('nav_state'));
 }
 
 export function getRemoteLibrary() {
@@ -306,10 +351,25 @@ export function getRemoteLibrary() {
 export async function saveRemoteLibrary(list) {
   const payload = { library: Array.isArray(list) ? list : [], updatedAt: Date.now() };
   await setKv('remote_library', payload);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(LEGACY_KEYS.REMOTE_LIB, JSON.stringify(payload)); } catch {}
-  }
+  scheduleLsMirror(LEGACY_KEYS.REMOTE_LIB, () => mem.kv.get('remote_library'));
+}
+
+export function getLibraryPrefs() {
+  const raw = getKv('library_prefs', null);
+  if (!raw || typeof raw !== 'object') return { favorites: [], recents: [] };
+  return {
+    favorites: Array.isArray(raw.favorites) ? raw.favorites.filter(Boolean) : [],
+    recents: Array.isArray(raw.recents) ? raw.recents.filter(Boolean) : []
+  };
+}
+
+export async function saveLibraryPrefs(prefs) {
+  const clean = {
+    favorites: Array.isArray(prefs?.favorites) ? Array.from(new Set(prefs.favorites.filter(Boolean))) : [],
+    recents: Array.isArray(prefs?.recents) ? Array.from(new Set(prefs.recents.filter(Boolean))).slice(0, 15) : []
+  };
+  await setKv('library_prefs', clean);
+  return clean;
 }
 
 export function getSupabaseConfig() {
@@ -347,10 +407,7 @@ export async function saveSheetConfig(clientId, cfg) {
   const id = clientId || DEFAULT_CLIENT_ID;
   mem.kv.set(`sheet_cfg__${id}`, cfg);
   await idbPut('kv', cfg, `sheet_cfg__${id}`);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(sheetSyncKeyFor(id), JSON.stringify(cfg)); } catch {}
-  }
+  scheduleLsMirror(sheetSyncKeyFor(id), () => mem.kv.get(`sheet_cfg__${id}`));
 }
 
 export function getNutritionConfig(clientId = DEFAULT_CLIENT_ID) {
@@ -371,10 +428,7 @@ export async function saveNutritionConfig(clientId, cfg) {
   const id = clientId || DEFAULT_CLIENT_ID;
   mem.nutritionConfigs.set(id, cfg);
   await idbPut('nutritionConfigs', cfg, id);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(`${LEGACY_KEYS.NUTRITION_CFG_PREFIX}${id}`, JSON.stringify(cfg)); } catch {}
-  }
+  scheduleLsMirror(`${LEGACY_KEYS.NUTRITION_CFG_PREFIX}${id}`, () => mem.nutritionConfigs.get(id));
 }
 
 export function getNutritionLogs(clientId = DEFAULT_CLIENT_ID) {
@@ -396,10 +450,7 @@ export async function saveNutritionLogs(clientId, logs) {
   const clean = logs && typeof logs === 'object' ? logs : {};
   mem.nutritionLogs.set(id, clean);
   await idbPut('nutritionLogs', clean, id);
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(`${LEGACY_KEYS.NUTRITION_LOGS_PREFIX}${id}`, JSON.stringify(clean)); } catch {}
-  }
+  scheduleLsMirror(`${LEGACY_KEYS.NUTRITION_LOGS_PREFIX}${id}`, () => mem.nutritionLogs.get(id) || {});
 }
 
 export function getCustomExercises(includeDeleted = false) {
@@ -411,10 +462,7 @@ export async function saveCustomExercises(list) {
   const clean = Array.isArray(list) ? list : [];
   mem.customExercises = clean;
   await idbPut('customExercises', clean, 'default');
-  const ls = getLocalStorage();
-  if (ls) {
-    try { ls.setItem(LEGACY_KEYS.CUSTOM_LIB, JSON.stringify(clean.filter((i) => i && !i.deletedAtMs))); } catch {}
-  }
+  scheduleLsMirror(LEGACY_KEYS.CUSTOM_LIB, () => (Array.isArray(mem.customExercises) ? mem.customExercises.filter((i) => i && !i.deletedAtMs) : []));
 }
 
 export async function enqueueOutbox(entry) {
@@ -448,6 +496,9 @@ export async function clearOutboxIds(ids) {
 }
 
 export function resetMemoryCacheForTests() {
+  for (const timer of lsMirrorTimers.values()) clearTimeout(timer);
+  lsMirrorTimers.clear();
+  lsMirrorGetters.clear();
   mem.kv.clear();
   mem.nutritionConfigs.clear();
   mem.nutritionLogs.clear();
@@ -460,6 +511,7 @@ export default {
   DEFAULT_CLIENT_ID,
   initStore,
   isUsingIndexedDB,
+  flushLsMirrors,
   getKv,
   setKv,
   getState,
@@ -470,6 +522,8 @@ export default {
   saveNavState,
   getRemoteLibrary,
   saveRemoteLibrary,
+  getLibraryPrefs,
+  saveLibraryPrefs,
   getSupabaseConfig,
   saveSupabaseConfig,
   getSheetConfig,

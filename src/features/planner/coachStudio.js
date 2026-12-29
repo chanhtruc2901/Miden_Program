@@ -5,18 +5,20 @@
  *   Right: Sticky Live Volume & Resistance Profile Inspector (12 muscles, 3 curves, 3 alert layers)
  */
 import { makeLogs } from '../../data/defaultProgram.js';
+import * as idbStore from '../../storage/idbStore.js';
 import {
   ensureExerciseLibraryLoaded,
   isBaseLibraryLoaded,
   getLoadedBaseLibrary,
   mergeLibraryLists,
+  getIndexedLibraryItems,
   normalizeSearchText,
   isLibraryMobilityItem,
-  isLibraryConditioningItem,
-  isLibraryPlyoItem,
   inferDefaultsFromLibraryItem,
   findLibraryEntryInList
 } from '../../data/libraryMeta.js';
+import { hasUsableVideoUrl } from '../../services/videoEmbed.js';
+import { openVideoDemoModal } from '../library/videoDemoModal.js';
 import {
   ctx,
   escapeHtml,
@@ -76,6 +78,7 @@ const studioState = {
   selectedDayIdx: 0,
   libQuery: '',
   libFilter: 'ALL',
+  libCurveFilter: 'ALL',
   deleteArmedSessionId: null,
   deleteArmedUntil: 0,
   undoStack: [],
@@ -193,22 +196,22 @@ function buildLibraryEx(item) {
 function getFilteredStudioLibrary() {
   const qNorm = normalizeSearchText(studioState.libQuery);
   const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
-  return getAllLib().filter((item) => {
-    const isMob = isLibraryMobilityItem(item);
-    const isCon = !isMob && isLibraryConditioningItem(item);
-    const isPly = !isMob && !isCon && isLibraryPlyoItem(item);
-    if (studioState.libFilter === 'MOBILITY' && !isMob) return false;
-    if (studioState.libFilter === 'CONDITIONING' && !isCon) return false;
-    if (studioState.libFilter === 'PLYO' && !isPly) return false;
-    if (studioState.libFilter === 'RESISTANCE' && (isMob || isCon || isPly)) return false;
+  const favSet = new Set(idbStore.getLibraryPrefs().favorites);
+
+  return getIndexedLibraryItems(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary()).filter((item) => {
+    if (studioState.libFilter === 'FAVORITES' && !favSet.has(item.code)) return false;
+    if (studioState.libFilter === 'VIDEO' && !item._hasVideo) return false;
+    if (studioState.libFilter === 'MOBILITY' && item._typeBucket !== 'MOBILITY') return false;
+    if (studioState.libFilter === 'CONDITIONING' && item._typeBucket !== 'CONDITIONING') return false;
+    if (studioState.libFilter === 'PLYO' && item._typeBucket !== 'PLYO') return false;
+    if (studioState.libFilter === 'RESISTANCE' && item._typeBucket !== 'RESISTANCE') return false;
     if (studioState.libFilter === 'CUSTOM' && !item.isCustom) return false;
 
+    if (studioState.libCurveFilter !== 'ALL' && item._curveBucket !== studioState.libCurveFilter) return false;
+
     if (tokens.length > 0) {
-      const hay = normalizeSearchText([
-        item.code, item.name, item.primary, item.group, item.profile, item.kw
-      ].join(' '));
       for (let i = 0; i < tokens.length; i++) {
-        if (!hay.includes(tokens[i])) return false;
+        if (!item._searchHay.includes(tokens[i])) return false;
       }
     }
     return true;
@@ -226,11 +229,13 @@ function buildLibraryListHtml() {
   return items.slice(0, 120).map((item) => {
     const safeCode = escapeHtml(item.code);
     const safeName = escapeHtml(item.name);
-    const isMob = isLibraryMobilityItem(item);
-    const isCon = !isMob && isLibraryConditioningItem(item);
-    const isPly = !isMob && !isCon && isLibraryPlyoItem(item);
-    const prof = classifyResistanceProfile({ libCode: item.code, name: item.name, isMobility: isMob }, item);
+    const safeNameAttr = safeName.replace(/'/g, '&#39;');
+    const isMob = item._typeBucket === 'MOBILITY';
+    const isCon = item._typeBucket === 'CONDITIONING';
+    const isPly = item._typeBucket === 'PLYO';
+    const prof = item._curveBucket || classifyResistanceProfile({ libCode: item.code, name: item.name, isMobility: isMob }, item);
     const profShort = PROFILE_SHORT[prof] || '—';
+    const hasVid = hasUsableVideoUrl(item);
     const typeTag = isMob ? '<span class="tag tag-mob">MOB</span>'
       : (isCon ? '<span class="tag tag-con">CON</span>'
         : (isPly ? '<span class="tag tag-ply">PLY</span>' : `<span class="studio-prof-pill prof-${prof.toLowerCase()}" title="${escapeHtml(PROFILE_META[prof] || '')}">${profShort}</span>`));
@@ -246,6 +251,7 @@ function buildLibraryListHtml() {
           <div class="studio-lib-name truncate" title="${safeName}">${safeName}</div>
           <div class="studio-lib-sub truncate">${escapeHtml(item.primary || item.group || '')}</div>
         </div>
+        <button type="button" class="studio-lib-play-btn ${hasVid ? 'has-video' : ''}" onclick="studioOpenVideoDemo('${safeCode}', -1, -1, '${safeNameAttr}')" aria-label="Demo video for ${safeName}" title="${hasVid ? 'Watch demo' : 'Attach demo video'}">${icon('play', 12)}</button>
         <button type="button" class="studio-lib-add-btn" onclick="studioQuickAddFromLibrary('${safeCode}')" aria-label="Add ${safeName} to active day" title="Add to active day">${icon('plus', 14)}</button>
       </div>
     `;
@@ -424,6 +430,8 @@ export function renderCoachStudio() {
 
   const filterChips = [
     ['ALL', 'All'],
+    ['FAVORITES', '★ Fav'],
+    ['VIDEO', 'Video'],
     ['RESISTANCE', 'Res'],
     ['MOBILITY', 'Mob'],
     ['CONDITIONING', 'Cond'],
@@ -431,6 +439,15 @@ export function renderCoachStudio() {
     ['CUSTOM', 'Saved']
   ].map(([key, label]) => `
     <button type="button" class="studio-filter-chip ${studioState.libFilter === key ? 'active' : ''}" onclick="studioLibFilter('${key}')" aria-pressed="${studioState.libFilter === key ? 'true' : 'false'}">${label}</button>
+  `).join('');
+
+  const curveChips = [
+    ['ALL', 'All'],
+    ['LENGTHENED', 'L'],
+    ['MID', 'M'],
+    ['SHORTENED', 'S']
+  ].map(([key, label]) => `
+    <button type="button" class="studio-filter-chip ${studioState.libCurveFilter === key ? 'active' : ''}" onclick="studioLibCurveFilter('${key}')" aria-pressed="${studioState.libCurveFilter === key ? 'true' : 'false'}">${label}</button>
   `).join('');
 
   const daysHtml = sessions.length === 0
@@ -453,6 +470,9 @@ export function renderCoachStudio() {
           const autoProf = classifyResistanceProfile({ ...ex, resistanceProfile: '' }, lib);
           const selProf = ex.resistanceProfile || '';
           const rpeVal = (Array.isArray(ex.logs) && ex.logs[0]?.rpe != null) ? ex.logs[0].rpe : 8;
+          const hasVid = !!(String(ex.videoUrl || '').trim() || hasUsableVideoUrl(lib));
+          const safeLibCode = escapeHtml(ex.libCode || lib?.code || '');
+          const safeExNameAttr = escapeHtml(ex.name || '').replace(/'/g, '&#39;');
           const targetOpts = TARGET_OPTIONS.map((t) => `<option value="${t}" ${String(ex.target || '').toUpperCase() === t ? 'selected' : ''}>${t}</option>`).join('');
           const profOpts = [
             ['', `Auto (${PROFILE_SHORT[autoProf] || '—'})`],
@@ -471,6 +491,7 @@ export function renderCoachStudio() {
                 <select class="studio-select studio-target-sel" onchange="studioUpdateExerciseField(${sIdx}, ${eIdx}, 'target', this.value)" aria-label="Primary target muscle">${targetOpts}</select>
                 <select class="studio-select studio-prof-sel" onchange="studioUpdateExerciseField(${sIdx}, ${eIdx}, 'resistanceProfile', this.value)" aria-label="Resistance profile">${profOpts}</select>
                 <div class="studio-ex-row-actions">
+                  <button type="button" class="studio-icon-btn ${hasVid ? 'has-video' : ''}" onclick="studioOpenVideoDemo('${safeLibCode}', ${sIdx}, ${eIdx}, '${safeExNameAttr}')" title="${hasVid ? 'Watch demo video' : 'Attach demo video'}" aria-label="Demo video for ${escapeHtml(ex.name)}">${icon('play', 12)}</button>
                   <button type="button" class="studio-icon-btn" onclick="studioDuplicateExercise(${sIdx}, ${eIdx})" title="Duplicate exercise" aria-label="Duplicate ${escapeHtml(ex.name)}">${icon('copy', 13)}</button>
                   <button type="button" class="studio-icon-btn danger" onclick="studioDeleteExercise(${sIdx}, ${eIdx})" title="Remove exercise" aria-label="Remove ${escapeHtml(ex.name)}">${icon('trash', 13)}</button>
                 </div>
@@ -569,6 +590,9 @@ export function renderCoachStudio() {
         </div>
         <input id="studioLibSearchInput" type="search" class="studio-input" value="${escapeHtml(studioState.libQuery)}" oninput="studioLibSearch(this.value)" placeholder="Search name, code, muscle…" autocomplete="off" />
         <div class="studio-filter-row">${filterChips}</div>
+        <div class="studio-curve-row" role="group" aria-label="Filter by resistance curve">
+          <span class="studio-curve-lbl">Curve:</span>${curveChips}
+        </div>
         <div id="studioLibList" class="studio-lib-list">${buildLibraryListHtml()}</div>
       </aside>
 
@@ -635,12 +659,26 @@ export function studioLibSearch(val) {
   studioState.libSearchTimer = setTimeout(() => {
     const list = document.getElementById('studioLibList');
     if (list) list.innerHTML = buildLibraryListHtml();
-  }, 180);
+  }, 80);
 }
 
 export function studioLibFilter(filterType) {
   studioState.libFilter = filterType || 'ALL';
   renderCoachStudio();
+}
+
+export function studioLibCurveFilter(curveKey) {
+  studioState.libCurveFilter = curveKey || 'ALL';
+  renderCoachStudio();
+}
+
+export function studioOpenVideoDemo(libCode, sessionIdx = -1, exIdx = -1, name = '') {
+  openVideoDemoModal({
+    libCode: libCode || '',
+    sessionIdx: sessionIdx >= 0 ? sessionIdx : undefined,
+    exIdx: exIdx >= 0 ? exIdx : undefined,
+    name: name || ''
+  });
 }
 
 export function studioAddDay() {

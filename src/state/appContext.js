@@ -26,7 +26,8 @@ export const ctx = {
   remoteLibraryCache: [],
   syncEngine: null,
   onRenderAll: null,
-  onRenderSyncStatus: null
+  onRenderSyncStatus: null,
+  onMarkTabsDirty: null
 };
 
 export function escapeHtml(str) {
@@ -338,9 +339,10 @@ export function renderClientHeader() {
   if (satEmptyEl) satEmptyEl.textContent = `Open Saturday so ${name} can add exercises freely`;
 }
 
-export async function initAppContext({ onRenderAll, onRenderSyncStatus }) {
+export async function initAppContext({ onRenderAll, onRenderSyncStatus, onMarkTabsDirty }) {
   ctx.onRenderAll = onRenderAll;
   ctx.onRenderSyncStatus = onRenderSyncStatus;
+  ctx.onMarkTabsDirty = onMarkTabsDirty || null;
 
   await idbStore.initStore();
   let reg = idbStore.getClientRegistry();
@@ -371,6 +373,10 @@ export async function initAppContext({ onRenderAll, onRenderSyncStatus }) {
       if (typeof ctx.onRenderAll === 'function') ctx.onRenderAll();
     }
   });
+}
+
+export function markTabsDirty(tabs) {
+  if (typeof ctx.onMarkTabsDirty === 'function') ctx.onMarkTabsDirty(tabs);
 }
 
 export function triggerRenderAll() {

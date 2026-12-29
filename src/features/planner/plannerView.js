@@ -13,11 +13,13 @@ import {
   isLibraryMobilityItem,
   isLibraryConditioningItem,
   isLibraryPlyoItem,
-  mapLibraryGroupBucket,
   inferDefaultsFromLibraryItem,
   mergeLibraryLists,
+  getIndexedLibraryItems,
   findLibraryEntryInList
 } from '../../data/libraryMeta.js';
+import { parseExerciseVideoUrl, hasUsableVideoUrl } from '../../services/videoEmbed.js';
+import { openVideoDemoModal } from '../library/videoDemoModal.js';
 import {
   ctx,
   escapeHtml,
@@ -45,17 +47,34 @@ import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { attachTouchLongPressReorder } from '../../ui/dragReorder.js';
 
+const LIB_PAGE_SIZE = 40;
+
 let isAddingByMi = false;
 let addModalMode = 'LIBRARY';
 let swapTargetExId = null;
+let editingCustomCode = null;
 const libSelectedCodes = new Set();
 const libExpandedCodes = new Set();
 let libFilterType = 'ALL';
 let libSearchDebounceTimer = null;
 let libActiveQuery = '';
+let libPageLimit = LIB_PAGE_SIZE;
+let datalistPopulatedOnce = false;
 
 export function getAllLibraryItems() {
   return mergeLibraryLists(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary());
+}
+
+function getLibPrefs() {
+  return idbStore.getLibraryPrefs();
+}
+
+async function recordRecentLibCodes(codes) {
+  const list = Array.isArray(codes) ? codes.filter(Boolean) : [];
+  if (list.length === 0) return;
+  const prefs = getLibPrefs();
+  const nextRecents = [...list, ...prefs.recents.filter((c) => !list.includes(c))].slice(0, 15);
+  await idbStore.saveLibraryPrefs({ ...prefs, recents: nextRecents });
 }
 
 export function populateExerciseDatalist() {
@@ -76,17 +95,22 @@ export function populateExerciseDatalist() {
     opts.push(`<option value="${escapeHtml(upper)}">${escapeHtml(item.target)}</option>`);
   });
   dl.innerHTML = opts.join('');
+  datalistPopulatedOnce = true;
 }
 
 export function updateLibraryCountsUI() {
-  const all = getAllLibraryItems();
+  const all = getIndexedLibraryItems(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary());
   const loaded = isBaseLibraryLoaded() || all.length > 0;
-  let mob = 0; let con = 0; let ply = 0; let res = 0;
+  const prefs = getLibPrefs();
+  const favSet = new Set(prefs.favorites);
+  let mob = 0; let con = 0; let ply = 0; let res = 0; let vid = 0; let fav = 0;
   all.forEach((item) => {
-    if (isLibraryMobilityItem(item)) mob++;
-    else if (isLibraryConditioningItem(item)) con++;
-    else if (isLibraryPlyoItem(item)) ply++;
+    if (item._typeBucket === 'MOBILITY') mob++;
+    else if (item._typeBucket === 'CONDITIONING') con++;
+    else if (item._typeBucket === 'PLYO') ply++;
     else res++;
+    if (item._hasVideo) vid++;
+    if (favSet.has(item.code)) fav++;
   });
   const setTxt = (id, text) => {
     const el = document.getElementById(id);
@@ -100,6 +124,8 @@ export function updateLibraryCountsUI() {
     setTxt('libTypeMOBILITY', `Mobility (${mob})`);
     setTxt('libTypeCONDITIONING', `Conditioning (${con})`);
     setTxt('libTypePLYO', `Plyo (${ply})`);
+    setTxt('libTypeFAVORITES', `★ Fav (${fav})`);
+    setTxt('libTypeVIDEO', `Video (${vid})`);
   }
 }
 
@@ -123,15 +149,19 @@ export function autofillFromLibrary(val) {
     document.getElementById('newExPlusSet').checked = defs.plusSet;
     const mobEl = document.getElementById('newExIsMobility');
     if (mobEl) mobEl.checked = defs.isMobility;
+    const vidEl = document.getElementById('newExVideoUrl');
+    if (vidEl && !vidEl.value && v3.videoUrl) vidEl.value = v3.videoUrl;
   }
 }
 
 export function openAddExerciseModal(byMi = false, initialTab = 'LIBRARY', swapExId = null) {
   isAddingByMi = !!byMi;
   swapTargetExId = swapExId || null;
+  editingCustomCode = null;
   libSelectedCodes.clear();
   libExpandedCodes.clear();
   libFilterType = 'ALL';
+  libPageLimit = LIB_PAGE_SIZE;
 
   const name = clientName();
   const titleEl = document.getElementById('addModalTitle');
@@ -146,18 +176,25 @@ export function openAddExerciseModal(byMi = false, initialTab = 'LIBRARY', swapE
     if (manualBtn) manualBtn.textContent = 'Swap to this exercise';
   } else {
     titleEl.textContent = byMi ? `${name} Bonus Exercise / Note` : 'Add Exercise to Session';
+    const liveTotal = getAllLibraryItems().length || 238;
     subEl.textContent = byMi
       ? `Tagged as ADDED BY ${name.toUpperCase()} and auto-counted in Volume`
-      : 'Pick from 238 Movement Science exercises or add custom';
+      : `Pick from ${liveTotal} Movement Science exercises or add custom`;
     if (manualBtn) manualBtn.textContent = "Add to Today's Session";
   }
 
   document.getElementById('libSearchInput').value = '';
   document.getElementById('libGroupFilter').value = 'ALL';
   document.getElementById('libPhasePresetFilter').value = 'ALL';
+  const curveEl = document.getElementById('libCurveFilter');
+  if (curveEl) curveEl.value = 'ALL';
+  const equipEl = document.getElementById('libEquipFilter');
+  if (equipEl) equipEl.value = 'ALL';
   document.getElementById('libBatchPreset').value = 'AUTO';
   document.getElementById('newExName').value = '';
   document.getElementById('newExNote').value = '';
+  const vidEl = document.getElementById('newExVideoUrl');
+  if (vidEl) vidEl.value = '';
   document.getElementById('newExIsMobility').checked = false;
   document.getElementById('newExSaveToLib').checked = false;
 
@@ -171,18 +208,43 @@ export function openAddExerciseModal(byMi = false, initialTab = 'LIBRARY', swapE
       listEl.innerHTML = '<div class="empty-state-card"><p class="empty-state-sub">Loading Movement Science Library (238 exercises)…</p></div>';
     }
     ensureExerciseLibraryLoaded().then(() => {
-      populateExerciseDatalist();
       updateLibraryCountsUI();
       if (addModalMode === 'LIBRARY') renderLibraryPicker();
+      else if (!datalistPopulatedOnce) populateExerciseDatalist();
     }).catch(() => {
       if (listEl) listEl.innerHTML = '<div class="empty-state-card"><p class="empty-state-sub" style="color:var(--danger);">Could not load exercise library.</p></div>';
     });
   }
 }
 
+export function openEditCustomExercise(code) {
+  const item = ctx.customLibrary.find((i) => i && i.code === code && !i.deletedAtMs);
+  if (!item) return;
+  editingCustomCode = code;
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal('newExName', item.name || '');
+  setVal('newExTarget', item.target || 'GLUTE');
+  setVal('newExUnit', item.unit || 'kg');
+  setVal('newExSets', item.sets || 3);
+  setVal('newExReps', item.reps || 10);
+  setVal('newExLoad', item.unit === 'BW' ? '0' : String(item.load || 0));
+  setVal('newExNote', item.cue || '');
+  setVal('newExVideoUrl', item.videoUrl || '');
+  const plusEl = document.getElementById('newExPlusSet');
+  if (plusEl) plusEl.checked = !!item.plusSet;
+  const mobEl = document.getElementById('newExIsMobility');
+  if (mobEl) mobEl.checked = !!item.isMobility;
+  const saveEl = document.getElementById('newExSaveToLib');
+  if (saveEl) saveEl.checked = true;
+  const manualBtn = document.getElementById('manualConfirmBtn');
+  if (manualBtn) manualBtn.textContent = `Save Changes (${code})`;
+  switchAddModalTab('MANUAL');
+}
+
 export function closeAddExerciseModal() {
   closeModal('addExerciseModal');
   swapTargetExId = null;
+  editingCustomCode = null;
   libSelectedCodes.clear();
 }
 
@@ -197,11 +259,13 @@ export function switchAddModalTab(tab) {
   document.getElementById('addPaneLibrary')?.classList.toggle('hidden', addModalMode !== 'LIBRARY');
   document.getElementById('addPaneManual')?.classList.toggle('hidden', addModalMode !== 'MANUAL');
   if (addModalMode === 'LIBRARY' && isBaseLibraryLoaded()) renderLibraryPicker();
+  if (addModalMode === 'MANUAL' && !datalistPopulatedOnce && isBaseLibraryLoaded()) populateExerciseDatalist();
 }
 
 export function setLibTypeFilter(type, skipRender = false) {
   libFilterType = type || 'ALL';
-  ['ALL', 'RESISTANCE', 'MOBILITY', 'CONDITIONING', 'PLYO', 'CUSTOM'].forEach((t) => {
+  libPageLimit = LIB_PAGE_SIZE;
+  ['ALL', 'FAVORITES', 'RECENT', 'RESISTANCE', 'MOBILITY', 'CONDITIONING', 'PLYO', 'VIDEO', 'CUSTOM'].forEach((t) => {
     const el = document.getElementById(`libType${t}`);
     el?.classList.toggle('active', libFilterType === t);
     el?.setAttribute('aria-pressed', libFilterType === t ? 'true' : 'false');
@@ -221,6 +285,8 @@ function getFilteredLibraryItems() {
   const qRaw = document.getElementById('libSearchInput')?.value || '';
   const grpVal = document.getElementById('libGroupFilter')?.value || 'ALL';
   const phVal = document.getElementById('libPhasePresetFilter')?.value || 'ALL';
+  const curveVal = document.getElementById('libCurveFilter')?.value || 'ALL';
+  const equipVal = document.getElementById('libEquipFilter')?.value || 'ALL';
 
   const qNorm = normalizeSearchText(qRaw);
   const qTokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
@@ -230,52 +296,56 @@ function getFilteredLibraryItems() {
     presetCodeSet = presetObj ? new Set(presetObj.codes) : new Set();
   }
 
-  return getAllLibraryItems().filter((item) => {
-    const isMob = isLibraryMobilityItem(item);
-    const isCon = !isMob && isLibraryConditioningItem(item);
-    const isPly = !isMob && !isCon && isLibraryPlyoItem(item);
-    if (libFilterType === 'MOBILITY' && !isMob) return false;
-    if (libFilterType === 'CONDITIONING' && !isCon) return false;
-    if (libFilterType === 'PLYO' && !isPly) return false;
-    if (libFilterType === 'RESISTANCE' && (isMob || isCon || isPly)) return false;
+  const prefs = getLibPrefs();
+  const favSet = new Set(prefs.favorites);
+  const recentOrder = new Map(prefs.recents.map((c, i) => [c, i]));
+
+  const items = getIndexedLibraryItems(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary()).filter((item) => {
+    if (libFilterType === 'FAVORITES' && !favSet.has(item.code)) return false;
+    if (libFilterType === 'RECENT' && !recentOrder.has(item.code)) return false;
+    if (libFilterType === 'VIDEO' && !item._hasVideo) return false;
+    if (libFilterType === 'MOBILITY' && item._typeBucket !== 'MOBILITY') return false;
+    if (libFilterType === 'CONDITIONING' && item._typeBucket !== 'CONDITIONING') return false;
+    if (libFilterType === 'PLYO' && item._typeBucket !== 'PLYO') return false;
+    if (libFilterType === 'RESISTANCE' && item._typeBucket !== 'RESISTANCE') return false;
     if (libFilterType === 'CUSTOM' && !item.isCustom) return false;
 
-    if (grpVal !== 'ALL' && mapLibraryGroupBucket(item) !== grpVal) return false;
+    if (grpVal !== 'ALL' && item._groupBucket !== grpVal) return false;
+    if (curveVal !== 'ALL' && item._curveBucket !== curveVal) return false;
+    if (equipVal !== 'ALL' && item._equipBucket !== equipVal) return false;
     if (presetCodeSet && !presetCodeSet.has(item.code)) return false;
     if (phVal.startsWith('PHASE_') && !matchesPhaseFilter(item.phase, phVal)) return false;
 
     if (qTokens.length > 0) {
-      const hay = normalizeSearchText([
-        item.code, item.name, item.primary, item.syn1, item.syn2,
-        item.group, item.goal, item.audience, item.bio, item.cue, item.kw
-      ].join(' '));
       for (let i = 0; i < qTokens.length; i++) {
-        if (!hay.includes(qTokens[i])) return false;
+        if (!item._searchHay.includes(qTokens[i])) return false;
       }
     }
     return true;
   });
+
+  if (libFilterType === 'RECENT') {
+    items.sort((a, b) => (recentOrder.get(a.code) ?? 999) - (recentOrder.get(b.code) ?? 999));
+  }
+  return items;
 }
 
 export function handleLibrarySearchInput(val) {
   libActiveQuery = String(val || '');
+  libPageLimit = LIB_PAGE_SIZE;
   clearTimeout(libSearchDebounceTimer);
   libSearchDebounceTimer = setTimeout(() => {
     renderLibraryPicker();
-  }, 220);
+  }, 80);
 }
 
-export function renderLibraryPicker() {
-  const listEl = document.getElementById('libPickerList');
-  if (!listEl) return;
-  updateLibraryCountsUI();
-  const filtered = getFilteredLibraryItems();
-  const isSwap = !!swapTargetExId;
+export function loadMoreLibraryItems() {
+  libPageLimit += LIB_PAGE_SIZE;
+  renderLibraryPicker();
+}
 
-  const countEl = document.getElementById('libResultCount');
-  if (countEl) {
-    countEl.textContent = `Showing ${filtered.length} exercises${!isSwap && libSelectedCodes.size > 0 ? ` • Selected ${libSelectedCodes.size}` : ''}`;
-  }
+function updatePickerFooterUI() {
+  const isSwap = !!swapTargetExId;
   document.getElementById('libClearSelBtn')?.classList.toggle('hidden', isSwap || libSelectedCodes.size === 0);
   document.getElementById('libPickerFooter')?.classList.toggle('hidden', isSwap);
 
@@ -286,77 +356,162 @@ export function renderLibraryPicker() {
     confirmBtn.style.opacity = n === 0 ? '0.5' : '1';
     confirmBtn.textContent = n > 0 ? `+ Add ${n} exercise${n > 1 ? 's' : ''}` : 'Select exercises above';
   }
+}
+
+function renderSingleLibItemHtml(item, isSwap, favSet) {
+  const code = item.code;
+  const isMob = item._typeBucket === 'MOBILITY';
+  const isCon = item._typeBucket === 'CONDITIONING';
+  const isPly = item._typeBucket === 'PLYO';
+  const isSel = !isSwap && libSelectedCodes.has(code);
+  const isExpanded = libExpandedCodes.has(code);
+  const isFav = favSet.has(code);
+  const hasVid = hasUsableVideoUrl(item);
+  const subText = item.primary || item.target || item.group || '';
+  const safeCode = escapeHtml(code);
+  const safeName = escapeHtml(item.name);
+  const curvePill = item._curveBucket && item._curveBucket !== 'EXCLUDED'
+    ? `<span class="studio-prof-pill prof-${item._curveBucket.toLowerCase()}">${item._curveBucket === 'LENGTHENED' ? 'L' : (item._curveBucket === 'SHORTENED' ? 'S' : 'M')}</span>`
+    : '';
+
+  const actionCtrl = isSwap
+    ? `<button type="button" onclick="applySwapWithLibraryItem('${safeCode}')" class="btn-soft" style="min-height:36px;padding:0 10px;font-size:11px;flex-shrink:0;">${icon('swap', 13)}<span>Swap</span></button>`
+    : `<input type="checkbox" ${isSel ? 'checked' : ''} onchange="toggleLibSelect('${safeCode}')" aria-label="Select ${safeName}" class="check-input" style="cursor:pointer;">`;
+
+  return `
+    <div class="lib-item ${isSel ? 'selected' : ''}" data-lib-card="${safeCode}">
+      <div class="lib-item-top">
+        <div onclick="${isSwap ? `applySwapWithLibraryItem('${safeCode}')` : `toggleLibSelect('${safeCode}')`}" class="min-w-0 lib-item-body">
+          <div class="tag-row" style="margin-bottom:3px;">
+            <span class="tag tag-code">${safeCode}</span>
+            ${curvePill}
+            ${isMob ? '<span class="tag tag-mob">MOBILITY</span>' : ''}
+            ${isCon ? '<span class="tag tag-con">COND</span>' : ''}
+            ${isPly ? '<span class="tag tag-ply">PLYO</span>' : ''}
+            ${hasVid ? `<span class="tag tag-mob">${icon('play', 10)} Demo</span>` : ''}
+            ${item.isCustom ? '<span class="tag tag-mi">CUSTOM</span>' : ''}
+          </div>
+          <div class="lib-item-title">${safeName}</div>
+          <div class="lib-item-sub">${escapeHtml(subText)}${item.syn1 && item.syn1 !== 'None' ? ` • ${escapeHtml(item.syn1)}` : ''}</div>
+        </div>
+        <div class="lib-item-right">
+          <button type="button" onclick="event.stopPropagation(); toggleLibFavorite('${safeCode}')" class="lib-fav-btn ${isFav ? 'is-fav' : ''}" aria-pressed="${isFav ? 'true' : 'false'}" aria-label="${isFav ? 'Remove from favorites' : 'Add to favorites'}">
+            ${icon(isFav ? 'starFilled' : 'star', 15)}
+          </button>
+          ${actionCtrl}
+        </div>
+      </div>
+      <div class="lib-item-actions">
+        <button type="button" onclick="openVideoDemoModal({ libCode: '${safeCode}', name: '${safeName.replace(/'/g, '&#39;')}' })" class="lib-demo-btn ${hasVid ? 'has-video' : ''}">
+          ${icon('play', 11)}<span>${hasVid ? 'Watch Demo' : 'Video'}</span>
+        </button>
+        ${(item.cue || item.bio || item.customCue) ? `<button type="button" onclick="toggleLibCue('${safeCode}')" class="lib-cue-btn">${isExpanded ? '▾ Hide Cues' : '▸ Cues &amp; Bio'}</button>` : ''}
+        ${item.isCustom ? `<button type="button" onclick="openEditCustomExercise('${safeCode}')" class="lib-cue-btn">Edit</button>` : ''}
+        ${item.isCustom ? `<button type="button" onclick="deleteCustomLibraryItem('${safeCode}')" class="lib-del-btn">Delete</button>` : ''}
+      </div>
+      ${isExpanded ? `
+        <div class="lib-cue-detail">
+          ${item.profile ? `<div><strong>Profile:</strong> ${escapeHtml(item.profile)}</div>` : ''}
+          ${item.audience ? `<div><strong>Audience:</strong> ${escapeHtml(item.audience)}</div>` : ''}
+          ${item.customCue ? `<div style="margin-top:3px;"><strong>Coach Cue:</strong> ${escapeHtml(item.customCue)}</div>` : ''}
+          ${item.bio ? `<div style="margin-top:3px;"><strong>Biomechanics:</strong> ${escapeHtml(item.bio)}</div>` : ''}
+          ${item.cue ? `<div style="margin-top:3px;">${escapeHtml(item.cue)}</div>` : ''}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function patchSingleLibCard(code) {
+  const card = document.querySelector(`[data-lib-card="${CSS?.escape ? CSS.escape(code) : code}"]`);
+  if (!card) {
+    renderLibraryPicker();
+    return;
+  }
+  const item = getIndexedLibraryItems(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary()).find((i) => i.code === code);
+  if (!item) {
+    renderLibraryPicker();
+    return;
+  }
+  const favSet = new Set(getLibPrefs().favorites);
+  card.outerHTML = renderSingleLibItemHtml(item, !!swapTargetExId, favSet);
+  updatePickerFooterUI();
+}
+
+export function renderLibraryPicker() {
+  const listEl = document.getElementById('libPickerList');
+  if (!listEl) return;
+  updateLibraryCountsUI();
+  const filtered = getFilteredLibraryItems();
+  const isSwap = !!swapTargetExId;
+  const favSet = new Set(getLibPrefs().favorites);
+
+  const countEl = document.getElementById('libResultCount');
+  if (countEl) {
+    countEl.textContent = `Showing ${Math.min(filtered.length, libPageLimit)} of ${filtered.length} exercises${!isSwap && libSelectedCodes.size > 0 ? ` • Selected ${libSelectedCodes.size}` : ''}`;
+  }
+  updatePickerFooterUI();
 
   if (filtered.length === 0) {
+    const emptyMsg = libFilterType === 'FAVORITES'
+      ? 'Tap ★ on any exercise to pin it here for instant access.'
+      : (libFilterType === 'RECENT'
+        ? 'Exercises you add or swap will appear here automatically.'
+        : (libFilterType === 'VIDEO'
+          ? 'Open any exercise and attach a YouTube, Shorts, Vimeo, Drive, or MP4 demo link.'
+          : 'Try different keywords or switch to the Custom tab.'));
     listEl.innerHTML = `
       <div class="empty-state-card" style="border:1px dashed var(--border-subtle);border-radius:14px;">
         <p class="empty-state-title">No matching exercises found</p>
-        <p class="empty-state-sub">Try different keywords or switch to the Custom tab.</p>
+        <p class="empty-state-sub">${emptyMsg}</p>
       </div>
     `;
     return;
   }
 
-  listEl.innerHTML = filtered.map((item) => {
-    const code = item.code;
-    const isMob = isLibraryMobilityItem(item);
-    const isCon = !isMob && isLibraryConditioningItem(item);
-    const isPly = !isMob && !isCon && isLibraryPlyoItem(item);
-    const isSel = !isSwap && libSelectedCodes.has(code);
-    const isExpanded = libExpandedCodes.has(code);
-    const subText = item.primary || item.target || item.group || '';
-    const safeCode = escapeHtml(code);
+  const visible = filtered.slice(0, libPageLimit);
+  const remaining = filtered.length - visible.length;
+  const moreHtml = remaining > 0
+    ? `<button type="button" onclick="loadMoreLibraryItems()" class="btn-outline lib-load-more-btn">Show more (${remaining} left)</button>`
+    : '';
 
-    const actionCtrl = isSwap
-      ? `<button type="button" onclick="applySwapWithLibraryItem('${safeCode}')" class="btn-soft" style="min-height:36px;padding:0 10px;font-size:11px;flex-shrink:0;">${icon('swap', 13)}<span>Swap</span></button>`
-      : `<input type="checkbox" ${isSel ? 'checked' : ''} onchange="toggleLibSelect('${safeCode}')" aria-label="Select ${escapeHtml(item.name)}" class="check-input" style="cursor:pointer;">`;
-
-    return `
-      <div class="lib-item ${isSel ? 'selected' : ''}">
-        <div class="lib-item-top">
-          <div onclick="${isSwap ? `applySwapWithLibraryItem('${safeCode}')` : `toggleLibSelect('${safeCode}')`}" class="min-w-0 lib-item-body">
-            <div class="tag-row" style="margin-bottom:3px;">
-              <span class="tag tag-code">${safeCode}</span>
-              ${isMob ? '<span class="tag tag-mob">MOBILITY</span>' : ''}
-              ${isCon ? '<span class="tag tag-con">COND</span>' : ''}
-              ${isPly ? '<span class="tag tag-ply">PLYO</span>' : ''}
-              ${item.phase ? `<span class="tag">${escapeHtml(item.phase)}</span>` : ''}
-              ${item.isCustom ? '<span class="tag tag-mi">CUSTOM</span>' : ''}
-            </div>
-            <div class="lib-item-title">${escapeHtml(item.name)}</div>
-            <div class="lib-item-sub">${escapeHtml(subText)}${item.syn1 && item.syn1 !== 'None' ? ` • ${escapeHtml(item.syn1)}` : ''}</div>
-          </div>
-          ${actionCtrl}
-        </div>
-        <div class="lib-item-actions">
-          ${(item.cue || item.bio) ? `<button type="button" onclick="toggleLibCue('${safeCode}')" class="lib-cue-btn">${isExpanded ? '▾ Hide Cues' : '▸ Cues &amp; Biomechanics'}</button>` : ''}
-          ${item.isCustom ? `<button type="button" onclick="deleteCustomLibraryItem('${safeCode}')" class="lib-del-btn">Delete custom</button>` : ''}
-        </div>
-        ${isExpanded ? `
-          <div class="lib-cue-detail">
-            ${item.profile ? `<div><strong>Profile:</strong> ${escapeHtml(item.profile)}</div>` : ''}
-            ${item.audience ? `<div><strong>Audience:</strong> ${escapeHtml(item.audience)}</div>` : ''}
-            ${item.bio ? `<div style="margin-top:3px;"><strong>Biomechanics:</strong> ${escapeHtml(item.bio)}</div>` : ''}
-            ${item.cue ? `<div style="margin-top:3px;">${escapeHtml(item.cue)}</div>` : ''}
-          </div>
-        ` : ''}
-      </div>
-    `;
-  }).join('');
+  listEl.innerHTML = visible.map((item) => renderSingleLibItemHtml(item, isSwap, favSet)).join('') + moreHtml;
 }
 
 export function toggleLibSelect(code) {
   if (!code) return;
   if (libSelectedCodes.has(code)) libSelectedCodes.delete(code);
   else libSelectedCodes.add(code);
-  renderLibraryPicker();
+  patchSingleLibCard(code);
+  const countEl = document.getElementById('libResultCount');
+  if (countEl && !swapTargetExId) {
+    const filteredCount = getFilteredLibraryItems().length;
+    countEl.textContent = `Showing ${Math.min(filteredCount, libPageLimit)} of ${filteredCount} exercises${libSelectedCodes.size > 0 ? ` • Selected ${libSelectedCodes.size}` : ''}`;
+  }
 }
 
 export function toggleLibCue(code) {
   if (!code) return;
   if (libExpandedCodes.has(code)) libExpandedCodes.delete(code);
   else libExpandedCodes.add(code);
-  renderLibraryPicker();
+  patchSingleLibCard(code);
+}
+
+export async function toggleLibFavorite(code) {
+  if (!code) return;
+  const prefs = getLibPrefs();
+  const favSet = new Set(prefs.favorites);
+  const added = !favSet.has(code);
+  if (added) favSet.add(code);
+  else favSet.delete(code);
+  await idbStore.saveLibraryPrefs({ ...prefs, favorites: Array.from(favSet) });
+  updateLibraryCountsUI();
+  if (libFilterType === 'FAVORITES' && !added) {
+    renderLibraryPicker();
+  } else {
+    patchSingleLibCard(code);
+  }
+  showToast(added ? 'Added to ★ Favorites' : 'Removed from Favorites');
 }
 
 export function clearLibSelection() {
@@ -412,6 +567,7 @@ export function confirmAddSelectedFromLibrary() {
   if (added.length === 0) return;
   session.isBlankSession = false;
   queueSessionDelta(week, session);
+  recordRecentLibCodes(added.map((e) => e.libCode)).catch(() => {});
   closeAddExerciseModal();
   triggerRenderAll();
   syncStructureToNextWeekWithUndo(week, session, `Added ${added.length} exercise${added.length > 1 ? 's' : ''} from library`);
@@ -433,6 +589,7 @@ export function applySwapWithLibraryItem(code) {
   session.exercises[idx] = newEx;
 
   queueSessionDelta(week, session);
+  recordRecentLibCodes([code]).catch(() => {});
   closeAddExerciseModal();
   triggerRenderAll();
   syncStructureToNextWeekWithUndo(week, session, `Swapped to ${newEx.name}`);
@@ -453,7 +610,7 @@ export async function deleteCustomLibraryItem(code) {
     ctx.syncEngine.queueDelta('custom_exercise', code, ctx.activeClientId, deletedRecord);
   }
   libSelectedCodes.delete(code);
-  populateExerciseDatalist();
+  if (datalistPopulatedOnce) populateExerciseDatalist();
   renderLibraryPicker();
   showToast('Removed custom template from library');
 }
@@ -471,13 +628,62 @@ export async function confirmAddExercise() {
   const load = unit === 'BW' ? 0 : (parseFloat(String(document.getElementById('newExLoad').value || '').replace(',', '.')) || 0);
   const plusSet = document.getElementById('newExPlusSet').checked;
   const note = document.getElementById('newExNote').value.trim();
+  const videoUrl = String(document.getElementById('newExVideoUrl')?.value || '').trim();
   const isMobCheck = document.getElementById('newExIsMobility');
   const saveToLibCheck = document.getElementById('newExSaveToLib');
+
+  if (videoUrl) {
+    const parsedVid = parseExerciseVideoUrl(videoUrl);
+    if (!parsedVid.ok) {
+      showToast(parsedVid.error || 'Enter a valid video URL');
+      return;
+    }
+  }
 
   const matchedV3 = findLibraryEntryInList({ name: nameRaw }, getAllLibraryItems());
   const isMobility = !!(isMobCheck && isMobCheck.checked) || target === 'MOBILITY' || (matchedV3 && isLibraryMobilityItem(matchedV3));
   const libMatch = EXERCISE_LIBRARY.find((i) => i.name === nameRaw);
   const rest = isMobility ? 30 : (libMatch ? libMatch.rest : (reps <= 5 ? 120 : 90));
+
+  // If editing an existing custom template, update it cleanly without adding a duplicate session row
+  if (editingCustomCode) {
+    const now = Date.now();
+    const idx = ctx.customLibrary.findIndex((i) => i && i.code === editingCustomCode);
+    if (idx >= 0) {
+      const updated = {
+        ...ctx.customLibrary[idx],
+        name: nameRaw,
+        target,
+        primary: target,
+        unit,
+        sets,
+        reps,
+        load,
+        rest,
+        plusSet,
+        isMobility,
+        cue: note,
+        videoUrl,
+        group: isMobility ? 'Mobility – Custom' : 'Custom',
+        groupBucket: isMobility ? 'MOB_OTHER' : 'LOWER_PULL',
+        updatedAtMs: now,
+        deletedAtMs: null
+      };
+      ctx.customLibrary[idx] = updated;
+      await idbStore.saveCustomExercises(ctx.customLibrary);
+      if (ctx.syncEngine) {
+        ctx.syncEngine.queueDelta('custom_exercise', editingCustomCode, ctx.activeClientId, updated);
+      }
+      if (datalistPopulatedOnce) populateExerciseDatalist();
+      editingCustomCode = null;
+      const manualBtn = document.getElementById('manualConfirmBtn');
+      if (manualBtn) manualBtn.textContent = "Add to Today's Session";
+      switchAddModalTab('LIBRARY');
+      updateLibraryCountsUI();
+      showToast(`Updated ${nameRaw}`);
+      return;
+    }
+  }
 
   let customCode = '';
   if (saveToLibCheck && saveToLibCheck.checked) {
@@ -502,6 +708,7 @@ export async function confirmAddExercise() {
         isCustom: true,
         phase: 'Phase 1–3',
         cue: note,
+        videoUrl,
         updatedAtMs: now,
         deletedAtMs: null
       };
@@ -510,7 +717,7 @@ export async function confirmAddExercise() {
       if (ctx.syncEngine) {
         ctx.syncEngine.queueDelta('custom_exercise', customCode, ctx.activeClientId, customItem);
       }
-      populateExerciseDatalist();
+      if (datalistPopulatedOnce) populateExerciseDatalist();
     }
   }
 
@@ -529,6 +736,7 @@ export async function confirmAddExercise() {
     unit,
     rest,
     note,
+    videoUrl,
     traineeNote: '',
     addedByMi: isAddingByMi,
     libCode: (matchedV3 && matchedV3.code) || customCode || '',

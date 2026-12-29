@@ -21,6 +21,7 @@ import {
   queueAnchorDelta,
   queueE1RMDelta,
   showToast,
+  markTabsDirty,
   triggerRenderAll
 } from '../../state/appContext.js';
 import { recomputeAllAnchorStats, inferYearForMonthDay } from '../../services/syncEngine.js';
@@ -35,6 +36,8 @@ import {
   moveSessionToWeekday,
   applySessionOrderToNextWeek
 } from '../../services/programAdaptation.js';
+import { hasUsableVideoUrl } from '../../services/videoEmbed.js';
+import { openVideoDemoModal } from '../library/videoDemoModal.js';
 import { icon } from '../../ui/icons.js';
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { attachTouchLongPressReorder, attachHorizontalChipReorder } from '../../ui/dragReorder.js';
@@ -354,6 +357,7 @@ export function renderActiveSession() {
   } else {
     const nowMs = Date.now();
     const curWeek = getCurrentWeek();
+    const allLib = mergeLibraryLists(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary());
     container.innerHTML = session.exercises.map((ex, idx) => {
       const logs = ex.logs || [];
       const doneSets = logs.filter((l) => l.done).length;
@@ -366,13 +370,17 @@ export function renderActiveSession() {
       const prevBest = (!isSessionEditMode && curWeek)
         ? findPrevWeekBestForExercise(ctx.appState?.weeks, curWeek.id, session, ex)
         : null;
+      const libEntry = findLibraryEntryInList(ex, allLib);
+      const hasVideo = !!(String(ex.videoUrl || '').trim() || hasUsableVideoUrl(libEntry));
+      const safeLibCode = escapeHtml(ex.libCode || libEntry?.code || '');
+      const safeExNameAttr = escapeHtml(ex.name || '').replace(/'/g, '&#39;');
 
       const quickSetPillsHtml = isSessionEditMode ? '' : logs.map((l, sIdx) => {
         const isLast = sIdx === logs.length - 1;
         const repStr = `${l.reps}${ex.plusSet && isLast ? '+' : ''}`;
         const weightStr = ex.unit === 'BW' ? 'BW' : `${l.load}`;
         return `
-          <button type="button" onclick="event.stopPropagation(); quickToggleSet('${ex.id}', ${sIdx})" class="quick-set-pill ${l.done ? 'done' : ''}" aria-pressed="${l.done ? 'true' : 'false'}" title="Tap to quick toggle Set ${l.set}">
+          <button type="button" data-set-idx="${sIdx}" onclick="event.stopPropagation(); quickToggleSet('${ex.id}', ${sIdx})" class="quick-set-pill ${l.done ? 'done' : ''}" aria-pressed="${l.done ? 'true' : 'false'}" title="Tap to quick toggle Set ${l.set}">
             <span aria-hidden="true">${l.done ? '✓' : '○'}</span>
             <span>S${l.set}: ${weightStr}×${repStr}</span>
           </button>
@@ -423,7 +431,7 @@ export function renderActiveSession() {
       const cardKeydown = `if(event.key==='Enter'||event.key===' '){event.preventDefault();${cardClick}}`;
 
       return `
-        <article onclick="${cardClick}" onkeydown="${cardKeydown}" role="button" tabindex="0" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
+        <article data-ex-id="${ex.id}" onclick="${cardClick}" onkeydown="${cardKeydown}" role="button" tabindex="0" class="ex-card ${isComplete ? 'completed' : ''} ${isSessionEditMode ? 'edit-mode' : ''} ${isSelectedDel ? 'selected-del' : ''}">
           <div class="ex-top">
             <span class="drag-handle" aria-hidden="true" title="Hold or drag to reorder">${icon('grip', 16)}</span>
             <div class="min-w-0 ex-top-main">
@@ -448,7 +456,12 @@ export function renderActiveSession() {
           ${ex.traineeNote && !isSessionEditMode ? `<div class="ex-trainee-box">${icon('note', 13)}<span>${escapeHtml(activeName)}: ${escapeHtml(ex.traineeNote)}</span></div>` : ''}
           ${isSessionEditMode ? editControlsHtml : `
             <div class="ex-footer-row">
-              <span class="ex-footer-hint">${ex.libCode ? `${icon('book', 13)}<span>Cues inside</span>` : 'Hold card to reorder'}</span>
+              <div class="ex-footer-left">
+                <button type="button" onclick="event.stopPropagation(); openVideoDemoModal({ libCode: '${safeLibCode}', exId: '${ex.id}', name: '${safeExNameAttr}' })" class="ex-demo-btn ${hasVideo ? 'has-video' : ''}" aria-label="${hasVideo ? 'Watch demo video for ' : 'Find or attach video for '}${escapeHtml(ex.name)}">
+                  ${icon('play', 11)}<span>${hasVideo ? 'Demo' : 'Video'}</span>
+                </button>
+                <span class="ex-footer-hint">${ex.libCode ? `${icon('book', 13)}<span>Cues</span>` : 'Hold to drag'}</span>
+              </div>
               <span class="edit-link-hint"><span>Log sets / RPE</span>${icon('chevronRight', 13)}</span>
             </div>
           `}
@@ -569,6 +582,7 @@ export function quickToggleSet(exId, setIdx) {
   const ex = session.exercises.find((item) => item.id === exId);
   if (!ex || !ex.logs || !ex.logs[setIdx]) return;
 
+  const wasSessionDone = isSessionCompleted(session);
   ex.logs[setIdx].done = !ex.logs[setIdx].done;
   ex.logs[setIdx].updatedAtMs = Date.now();
   ex.updatedAtMs = Date.now();
@@ -585,7 +599,55 @@ export function quickToggleSet(exId, setIdx) {
     });
   }
 
-  triggerRenderAll();
+  // Surgical in-place DOM patch for near-zero tap latency
+  const card = document.querySelector(`.ex-card[data-ex-id="${exId}"]`);
+  if (card) {
+    const logs = ex.logs || [];
+    const doneSets = logs.filter((l) => l.done).length;
+    const totalSets = logs.length || ex.sets;
+    const isComplete = totalSets > 0 && doneSets === totalSets;
+    const loadText = ex.unit === 'BW' ? 'BW' : `${ex.load} kg`;
+
+    card.classList.toggle('completed', isComplete);
+    const pill = card.querySelector(`.quick-set-pill[data-set-idx="${setIdx}"]`);
+    if (pill) {
+      const l = logs[setIdx];
+      const isLast = setIdx === logs.length - 1;
+      const repStr = `${l.reps}${ex.plusSet && isLast ? '+' : ''}`;
+      const weightStr = ex.unit === 'BW' ? 'BW' : `${l.load}`;
+      pill.classList.toggle('done', !!l.done);
+      pill.setAttribute('aria-pressed', l.done ? 'true' : 'false');
+      pill.innerHTML = `<span aria-hidden="true">${l.done ? '✓' : '○'}</span><span>S${l.set}: ${weightStr}×${repStr}</span>`;
+    }
+    const schemeEl = card.querySelector('.ex-scheme');
+    if (schemeEl) schemeEl.innerHTML = `${ex.sets}×${ex.reps}${ex.plusSet ? '+' : ''} <span class="ex-scheme-load">@ ${loadText}</span>`;
+    const donePill = card.querySelector('.ex-done-pill');
+    if (donePill) {
+      donePill.classList.toggle('is-done', isComplete);
+      donePill.textContent = `${doneSets}/${totalSets} sets`;
+    }
+
+    const totalEx = session.exercises.length;
+    const completedEx = session.exercises.filter((item) => item.logs && item.logs.length > 0 && item.logs.every((l) => l.done)).length;
+    const pct = totalEx > 0 ? Math.round((completedEx / totalEx) * 100) : 0;
+    const progBadge = document.getElementById('sessionProgressBadge');
+    if (progBadge) progBadge.textContent = `${completedEx}/${totalEx} done`;
+    const barEl = document.getElementById('sessionProgressBar');
+    if (barEl) {
+      barEl.style.transform = `scaleX(${Math.max(0, Math.min(1, pct / 100))})`;
+      barEl.setAttribute('data-pct', String(pct));
+      barEl.classList.toggle('is-complete', totalEx > 0 && completedEx === totalEx);
+    }
+
+    const isSessionDone = isSessionCompleted(session);
+    if (wasSessionDone !== isSessionDone) {
+      renderWeekAndDays();
+    }
+    markTabsDirty(['PLANNER', 'STRENGTH']);
+    if (typeof ctx.onRenderSyncStatus === 'function') ctx.onRenderSyncStatus();
+  } else {
+    triggerRenderAll();
+  }
 
   if (ex.logs[setIdx].done && navigator.vibrate) navigator.vibrate(25);
 }
@@ -729,16 +791,24 @@ export function removeCustomSaturdaySession(sessionIdx) {
 }
 
 function renderCueDetails(ex) {
-  const cueDetails = document.getElementById('loggerCueDetails');
-  if (!cueDetails) return;
   const allItems = mergeLibraryLists(ctx.customLibrary, ctx.remoteLibraryCache, getLoadedBaseLibrary());
   const libEntry = findLibraryEntryInList(ex, allItems);
-  if (libEntry && (libEntry.cue || libEntry.bio)) {
+  const demoBtn = document.getElementById('loggerDemoVideoBtn');
+  if (demoBtn) {
+    const hasVid = !!(String(ex.videoUrl || '').trim() || hasUsableVideoUrl(libEntry));
+    demoBtn.classList.toggle('has-video', hasVid);
+    demoBtn.innerHTML = `${icon('play', 13)}<span>${hasVid ? 'Watch Demo Video' : 'Find / Attach Demo Video'}</span>`;
+  }
+
+  const cueDetails = document.getElementById('loggerCueDetails');
+  if (!cueDetails) return;
+  if (libEntry && (libEntry.cue || libEntry.bio || libEntry.customCue)) {
     cueDetails.open = false;
     cueDetails.removeAttribute?.('open');
     document.getElementById('loggerCueCode').textContent = `${libEntry.code} • ${libEntry.group || ''}`;
     document.getElementById('loggerCueBody').innerHTML = `
       ${libEntry.profile ? `<div style="margin-bottom:4px;"><strong>Resistance Profile:</strong> ${escapeHtml(libEntry.profile)}</div>` : ''}
+      ${libEntry.customCue ? `<div class="video-custom-cue" style="margin-bottom:4px;"><strong>Coach Cue:</strong> ${escapeHtml(libEntry.customCue)}</div>` : ''}
       ${libEntry.bio ? `<div style="margin-bottom:4px;"><strong>Biomechanics:</strong> ${escapeHtml(libEntry.bio)}</div>` : ''}
       ${libEntry.cue ? `<div>${escapeHtml(libEntry.cue)}</div>` : ''}
     `;
@@ -746,6 +816,18 @@ function renderCueDetails(ex) {
   } else {
     cueDetails.classList.add('hidden');
   }
+}
+
+export function openLoggerVideoDemo() {
+  const session = getCurrentSession();
+  const ex = session?.exercises?.find((item) => item.id === activeLoggerExerciseId);
+  if (!ex) return;
+  openVideoDemoModal({
+    libCode: ex.libCode || '',
+    exId: ex.id,
+    name: ex.name,
+    videoUrl: ex.videoUrl || ''
+  });
 }
 
 function updateLoggerLiveE1rm(exName) {

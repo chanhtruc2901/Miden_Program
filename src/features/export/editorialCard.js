@@ -3,6 +3,7 @@
  * Always renders in MiTrack's warm Light Pantone palette for daylight clarity & chat apps.
  */
 import * as nutritionEngine from '../nutrition/nutritionEngine.js';
+import { buildMealMockupIdea } from '../nutrition/portionMockup.js';
 import {
   ctx,
   escapeHtml,
@@ -20,6 +21,26 @@ function fmtPortion(val) {
   if (!Number.isFinite(n) || n <= 0) return '0';
   const r = Math.round(n * 10) / 10;
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+function computePlanPlateRatio(plan) {
+  const meals = plan?.meals || [];
+  let p = 0; let c = 0; let v = 0; let f = 0;
+  meals.forEach((m) => {
+    const mp = m.portions || {};
+    p += Number(mp.protein) || 0;
+    c += Number(mp.carb) || 0;
+    v += Number(mp.veggie) || 0;
+    f += Number(mp.fat) || 0;
+  });
+  const total = Math.max(0.1, p + c + v + f);
+  return {
+    p, c, v, f,
+    pPct: Math.round((p / total) * 100),
+    cPct: Math.round((c / total) * 100),
+    vPct: Math.round((v / total) * 100),
+    fPct: Math.max(0, 100 - Math.round((p / total) * 100) - Math.round((c / total) * 100) - Math.round((v / total) * 100))
+  };
 }
 
 function buildWorkoutMeta(session, week) {
@@ -86,6 +107,7 @@ export function renderMealPlanCardHtml(plan, nameStr = 'Bé Mi') {
   const meals = plan?.meals || [];
   const goalLabel = plan?.label || 'Daily Plan';
   const tgt = plan?.targets || { totalKcal: 0, proteinG: 0, carbG: 0, fatG: 0 };
+  const ratio = computePlanPlateRatio(plan);
 
   const mealRowsHtml = meals.map((m) => {
     const p = m.portions || {};
@@ -96,6 +118,7 @@ export function renderMealPlanCardHtml(plan, nameStr = 'Bé Mi') {
     if (p.fat > 0) parts.push(`${fmtPortion(p.fat)} ${p.fat > 1 ? 'thumbs' : 'thumb'} fat`);
     if (p.fruit > 0) parts.push(`${fmtPortion(p.fruit)} fruit`);
     if (p.dairy > 0) parts.push(`${fmtPortion(p.dairy)} ${m.dairyUnit || 'scoop'}${p.dairy > 1 ? 's' : ''}`);
+    const sample = buildMealMockupIdea(m, { ideaIndex: 0 });
     return `
       <div class="ed-row">
         <div class="ed-row-top">
@@ -103,6 +126,7 @@ export function renderMealPlanCardHtml(plan, nameStr = 'Bé Mi') {
           ${m.subtitle ? `<span class="ed-badge">${escapeHtml(m.subtitle)}</span>` : ''}
         </div>
         <div class="ed-meta-line">${escapeHtml(parts.join('  •  '))}</div>
+        <div class="ed-note">Sample: ${escapeHtml(sample.title)}</div>
       </div>
     `;
   }).join('');
@@ -114,6 +138,15 @@ export function renderMealPlanCardHtml(plan, nameStr = 'Bé Mi') {
           <div class="ed-kicker">MITRACK • NUTRITION PLAN</div>
           <div class="ed-title">${escapeHtml(nameStr)}</div>
           <div class="ed-subtitle">${escapeHtml(`${goalLabel} • ${tgt.totalKcal} kcal • P ${tgt.proteinG}g / C ${tgt.carbG}g / F ${tgt.fatG}g`)}</div>
+          <div class="ed-plate-strip" aria-hidden="true">
+            <div class="ed-plate-bar">
+              ${ratio.pPct > 0 ? `<span class="seg-p" style="width:${ratio.pPct}%;"></span>` : ''}
+              ${ratio.cPct > 0 ? `<span class="seg-c" style="width:${ratio.cPct}%;"></span>` : ''}
+              ${ratio.vPct > 0 ? `<span class="seg-v" style="width:${ratio.vPct}%;"></span>` : ''}
+              ${ratio.fPct > 0 ? `<span class="seg-f" style="width:${ratio.fPct}%;"></span>` : ''}
+            </div>
+            <div class="ed-plate-legend mono">Palm ${fmtPortion(ratio.p)}P · Cupped ${fmtPortion(ratio.c)}C · Fist ${fmtPortion(ratio.v)}V · Thumb ${fmtPortion(ratio.f)}F</div>
+          </div>
         </div>
         <div class="ed-rows">${mealRowsHtml}</div>
         <div class="ed-footer">
@@ -161,12 +194,14 @@ function buildExportSpec(mode) {
   if (mode === 'nutrition') {
     const plan = nutritionEngine.getDailyPlan(ctx.activeClientId);
     const tgt = plan.targets || { totalKcal: 0, proteinG: 0, carbG: 0, fatG: 0 };
+    const plateRatio = computePlanPlateRatio(plan);
     return {
       filename: `mitrack-${ctx.activeClientId}-meal-plan.png`,
       title: `MiTrack Meal Plan — ${nameStr}`,
       kicker: 'MITRACK • NUTRITION PLAN',
       name: nameStr,
       meta: `${plan.label} • ${tgt.totalKcal} kcal • P ${tgt.proteinG}g / C ${tgt.carbG}g / F ${tgt.fatG}g`,
+      plateRatio,
       rows: (plan.meals || []).map((m, idx) => {
         const p = m.portions || {};
         const parts = [];
@@ -176,13 +211,14 @@ function buildExportSpec(mode) {
         if (p.fat > 0) parts.push(`${fmtPortion(p.fat)} ${p.fat > 1 ? 'thumbs' : 'thumb'} fat`);
         if (p.fruit > 0) parts.push(`${fmtPortion(p.fruit)} fruit`);
         if (p.dairy > 0) parts.push(`${fmtPortion(p.dairy)} ${m.dairyUnit || 'scoop'}${p.dairy > 1 ? 's' : ''}`);
+        const sample = buildMealMockupIdea(m, { ideaIndex: 0 });
         return {
           idx: String(idx + 1).padStart(2, '0'),
           title: m.name || 'Meal',
           badge: m.subtitle || '',
           badgeSage: false,
           scheme: parts.join(' • '),
-          note: ''
+          note: `Sample: ${sample.title}`
         };
       }),
       footerLine1: 'Plating Rule: Measure with your hand after food is cooked & plated.',
@@ -265,7 +301,8 @@ export async function downloadEditorialCardPng(modeOverride) {
     const f1Lines = wrapLines(m, spec.footerLine1, innerW);
     const f2Lines = wrapLines(m, spec.footerLine2, innerW);
 
-    const headerH = 14 + 26 + metaLines.length * 16 + 14;
+    const plateStripH = spec.plateRatio ? 32 : 0;
+    const headerH = 14 + 26 + metaLines.length * 16 + plateStripH + 14;
     const rowsH = laidRows.length > 0 ? laidRows.reduce((s, r) => s + r.rowH, 0) : 44;
     const footerH = 14 + f1Lines.length * 15 + f2Lines.length * 15 + 6;
     const cardH = cardPad + headerH + rowsH + footerH + cardPad;
@@ -308,6 +345,32 @@ export async function downloadEditorialCardPng(modeOverride) {
       c.fillText(line, x, y + 12);
       y += 16;
     });
+
+    if (spec.plateRatio) {
+      const pr = spec.plateRatio;
+      y += 8;
+      const barH = 8;
+      let bx = x;
+      const segs = [
+        [pr.pPct, '#D5A78A'],
+        [pr.cPct, '#E4CB9E'],
+        [pr.vPct, '#9DC4AD'],
+        [pr.fPct, '#DFBA77']
+      ];
+      segs.forEach(([pct, col]) => {
+        if (pct <= 0) return;
+        const sw = (innerW * pct) / 100;
+        c.fillStyle = col;
+        c.fillRect(bx, y, sw, barH);
+        bx += sw;
+      });
+      y += barH + 14;
+      c.fillStyle = '#6C5042';
+      c.font = `600 9.5px ${mono}`;
+      c.fillText(`Palm ${fmtPortion(pr.p)}P · Cupped ${fmtPortion(pr.c)}C · Fist ${fmtPortion(pr.v)}V · Thumb ${fmtPortion(pr.f)}F`, x, y);
+      y += 2;
+    }
+
     y += 10;
 
     // Divider

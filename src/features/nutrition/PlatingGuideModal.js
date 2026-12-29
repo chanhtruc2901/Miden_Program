@@ -7,6 +7,7 @@
 
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { icon } from '../../ui/icons.js';
+import { renderHandSizeGridHtml } from './portionMockup.js';
 
 export const SWAP_GROUPS = [
   {
@@ -70,6 +71,11 @@ export function renderPlatingGuideHtml() {
           <h3 id="nutriPlatingTitle" class="nutri-modal-title">Portion &amp; Swap Guide</h3>
         </div>
         <button type="button" class="modal-close nutri-touch-target" aria-label="Close guide" data-nutri-close="1">${icon('x', 16)}</button>
+      </div>
+
+      <div class="stack-sm">
+        <p class="nutri-rule-heading">Visual Hand-Size Reference</p>
+        ${renderHandSizeGridHtml()}
       </div>
 
       <div class="nutri-rule-card">

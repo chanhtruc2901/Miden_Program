@@ -39,7 +39,7 @@ import {
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { syncThemeToggleUI } from '../../ui/theme.js';
 
-export const APP_VERSION = 'v9.3';
+export const APP_VERSION = 'v9.4';
 
 let editingClientId = null;
 let deleteClientArmedUntil = 0;

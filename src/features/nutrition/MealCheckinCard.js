@@ -4,6 +4,7 @@
  */
 
 import { icon } from '../../ui/icons.js';
+import { renderVisualPlateSvg, buildMealMockupIdea } from './portionMockup.js';
 
 export const PORTION_META = [
   { key: 'protein', icon: '🥩', label: 'Lean Protein', unit: 'palm', plural: 'palms' },
@@ -31,14 +32,17 @@ function pluralUnit(val, singular, plural) {
   return Number(val) > 1 ? plural : singular;
 }
 
-export function renderMealCard(meal, logEntry) {
+export function renderMealCard(meal, logEntry, uiState = {}) {
   const entry = logEntry || {};
   const done = !!entry.done;
   const swappedMediumFat = !!entry.swapMediumFat;
+  const plateOpen = !!uiState.plateOpen;
+  const ideaIndex = Number(uiState.ideaIndex) || 0;
   const portions = meal && meal.portions ? meal.portions : {};
   const baseFat = Number(portions.fat) || 0;
   const effectiveFat = swappedMediumFat ? Math.max(0, Math.round((baseFat - 0.5) * 10) / 10) : baseFat;
   const hasProtein = (Number(portions.protein) || 0) > 0;
+  const safeMealId = escapeHtml(meal.id);
 
   const mainRows = PORTION_META.map((meta) => {
     const rawVal = meta.key === 'fat' ? effectiveFat : (Number(portions[meta.key]) || 0);
@@ -81,11 +85,53 @@ export function renderMealCard(meal, logEntry) {
     ? `<div class="nutri-ai-badge mono">${icon('sparkles', 12)}<span>AI Scan · ${formatPortion(aiScan.portions.protein)}P · ${formatPortion(aiScan.portions.carb)}C · ${formatPortion(aiScan.portions.veggie)}V · ${formatPortion(aiScan.portions.fat)}F</span></div>`
     : '';
 
+  let platePanelHtml = '';
+  if (plateOpen) {
+    const isSnack = String(meal.id || '').includes('snack') || (Number(portions.veggie) || 0) === 0;
+    const idea = buildMealMockupIdea(meal, { ideaIndex, swapMediumFat: swappedMediumFat });
+    const plateSvg = renderVisualPlateSvg(portions, {
+      swapMediumFat: swappedMediumFat,
+      isSnack,
+      dairyUnit,
+      mealName: meal.name || 'Meal'
+    });
+    platePanelHtml = `
+      <div class="nutri-plate-panel">
+        ${plateSvg}
+        <div class="nutri-idea-box">
+          <div class="nutri-idea-head">
+            <div class="min-w-0">
+              <span class="nutri-idea-kicker">SAMPLE IDEA · <span class="mono">${idea.index + 1}/${idea.total}</span></span>
+              <p class="nutri-idea-title">${escapeHtml(idea.title)}</p>
+            </div>
+            <button type="button" class="nutri-shuffle-btn" data-action="shuffle-idea" data-meal-id="${safeMealId}" aria-label="Shuffle sample meal idea for ${escapeHtml(meal.name || 'meal')}">
+              ${icon('shuffle', 13)}<span>Shuffle</span>
+            </button>
+          </div>
+          <ul class="nutri-idea-list">
+            ${idea.items.map((it) => `<li><span aria-hidden="true">${it.emoji}</span><span>${escapeHtml(it.text)}</span></li>`).join('')}
+          </ul>
+        </div>
+      </div>
+    `;
+  }
+
+  const plateToggleBtnHtml = `
+    <button type="button"
+      class="nutri-scan-btn ${plateOpen ? 'is-plate-open' : ''}"
+      data-action="toggle-plate"
+      data-meal-id="${safeMealId}"
+      aria-expanded="${plateOpen ? 'true' : 'false'}">
+      ${icon('utensils', 13)}
+      <span>${plateOpen ? 'Hide Plate' : 'Visual Plate'}</span>
+    </button>
+  `;
+
   const scanBtnHtml = `
     <button type="button"
       class="nutri-scan-btn"
       data-action="scan-meal"
-      data-meal-id="${escapeHtml(meal.id)}"
+      data-meal-id="${safeMealId}"
       aria-label="Scan plate for ${escapeHtml(meal.name || 'meal')}">
       ${icon('camera', 14)}
       <span>Scan Plate</span>
@@ -96,9 +142,9 @@ export function renderMealCard(meal, logEntry) {
     <button type="button"
       class="nutri-swap-toggle ${swappedMediumFat ? 'is-active' : ''}"
       data-action="toggle-swap"
-      data-meal-id="${escapeHtml(meal.id)}"
+      data-meal-id="${safeMealId}"
       aria-pressed="${swappedMediumFat ? 'true' : 'false'}">
-      ${swappedMediumFat ? 'Medium-fat swap active' : 'Swap to medium-fat protein?'}
+      ${swappedMediumFat ? 'Med-fat swap on' : 'Med-fat swap?'}
     </button>
   ` : '';
 
@@ -112,7 +158,7 @@ export function renderMealCard(meal, logEntry) {
   const mealIconHtml = meal && meal.icon ? `<span class="nutri-meal-icon" aria-hidden="true">${escapeHtml(meal.icon)}</span>` : '';
 
   return `
-    <article class="card nutri-meal-card ${done ? 'is-done' : ''}" data-meal-id="${escapeHtml(meal.id)}">
+    <article class="card nutri-meal-card ${done ? 'is-done' : ''}" data-meal-id="${safeMealId}">
       <div class="nutri-meal-head">
         <div class="min-w-0">
           <div class="nutri-meal-title-row">
@@ -125,7 +171,7 @@ export function renderMealCard(meal, logEntry) {
         <button type="button"
           class="nutri-check-btn ${done ? 'is-done' : ''}"
           data-action="toggle-meal"
-          data-meal-id="${escapeHtml(meal.id)}"
+          data-meal-id="${safeMealId}"
           aria-pressed="${done ? 'true' : 'false'}"
           aria-label="${done ? 'Uncheck ' : 'Complete '}${escapeHtml(meal.name || 'meal')}">
           <span class="nutri-check-icon" aria-hidden="true">${done ? '✓' : ''}</span>
@@ -136,9 +182,10 @@ export function renderMealCard(meal, logEntry) {
         ${mainRows}
         ${extrasHtml}
       </div>
+      ${platePanelHtml}
       ${aiBadgeHtml}
       ${swapAlertHtml}
-      <div class="nutri-meal-foot">${scanBtnHtml}${swapBtnHtml}</div>
+      <div class="nutri-meal-foot">${plateToggleBtnHtml}${scanBtnHtml}${swapBtnHtml}</div>
     </article>
   `;
 }

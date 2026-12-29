@@ -53,13 +53,23 @@ import {
   toggleWorkoutMoveDayBar,
   handleReorderSessionFromUI,
   handleMoveSessionToWeekday,
-  handleApplyOrderToNextWeek
+  handleApplyOrderToNextWeek,
+  openLoggerVideoDemo
 } from './features/workout/workoutView.js';
+import {
+  openVideoDemoModal,
+  closeVideoDemoModal,
+  toggleVideoEditor,
+  handleVideoUrlDraftInput,
+  saveExerciseVideoLink,
+  removeExerciseVideoLink
+} from './features/library/videoDemoModal.js';
 import {
   populateExerciseDatalist,
   updateLibraryCountsUI,
   autofillFromLibrary,
   openAddExerciseModal,
+  openEditCustomExercise,
   closeAddExerciseModal,
   switchAddModalTab,
   setLibTypeFilter,
@@ -67,7 +77,9 @@ import {
   renderLibraryPicker,
   toggleLibSelect,
   toggleLibCue,
+  toggleLibFavorite,
   clearLibSelection,
+  loadMoreLibraryItems,
   confirmAddSelectedFromLibrary,
   applySwapWithLibraryItem,
   deleteCustomLibraryItem,
@@ -98,7 +110,9 @@ import {
   studioDeleteExercise,
   studioMoveExercise,
   studioLibSearch,
-  studioLibFilter
+  studioLibFilter,
+  studioLibCurveFilter,
+  studioOpenVideoDemo
 } from './features/planner/coachStudio.js';
 import {
   renderStrengthView,
@@ -146,13 +160,35 @@ const TAB_TITLES = {
   NUTRITION: 'Nutrition · MiTrack'
 };
 
+const VALID_TABS = ['TRAINEE', 'PLANNER', 'STRENGTH', 'NUTRITION'];
+const dirtyTabs = { TRAINEE: true, PLANNER: true, STRENGTH: true, NUTRITION: true };
+
+function markTabsDirty(tabs = VALID_TABS) {
+  (Array.isArray(tabs) ? tabs : VALID_TABS).forEach((t) => {
+    if (Object.prototype.hasOwnProperty.call(dirtyTabs, t)) dirtyTabs[t] = true;
+  });
+}
+
+function renderTabByName(tabName) {
+  if (tabName === 'TRAINEE') {
+    renderWeekAndDays();
+    renderActiveSession();
+  } else if (tabName === 'PLANNER') {
+    renderPlannerView();
+  } else if (tabName === 'STRENGTH') {
+    renderStrengthView();
+  } else if (tabName === 'NUTRITION') {
+    renderNutritionTab();
+  }
+  dirtyTabs[tabName] = false;
+}
+
 function switchTab(tabName) {
-  const valid = ['TRAINEE', 'PLANNER', 'STRENGTH', 'NUTRITION'];
-  const target = valid.includes(tabName) ? tabName : 'TRAINEE';
+  const target = VALID_TABS.includes(tabName) ? tabName : 'TRAINEE';
   ctx.appState.activeTab = target;
   saveStateLocal(false);
 
-  valid.forEach((t) => {
+  VALID_TABS.forEach((t) => {
     const viewId = `view${t.charAt(0)}${t.slice(1).toLowerCase()}`;
     const viewEl = document.getElementById(viewId);
     const btnEl = document.getElementById(`navBtn${t}`);
@@ -168,8 +204,14 @@ function switchTab(tabName) {
   const scrollEl = document.getElementById('appScroll');
   if (scrollEl) scrollEl.scrollTo({ top: 0 });
 
-  syncPlannerDesktopMode();
-  renderAll();
+  renderClientHeader();
+  const isStudioMode = syncPlannerDesktopMode();
+  if (dirtyTabs[target]) {
+    renderTabByName(target);
+  } else if (target === 'PLANNER' && isStudioMode) {
+    renderCoachStudio();
+  }
+  updateSyncStatusUI();
 }
 
 function renderNutritionTab() {
@@ -199,16 +241,15 @@ function renderNutritionTab() {
 
 function renderAll() {
   renderClientHeader();
-  renderWeekAndDays();
-  renderActiveSession();
-  renderPlannerView();
-  renderStrengthView();
-  renderNutritionTab();
+  markTabsDirty(VALID_TABS);
+  const active = VALID_TABS.includes(ctx.appState?.activeTab) ? ctx.appState.activeTab : 'TRAINEE';
+  renderTabByName(active);
   updateSyncStatusUI();
 }
 
 function openSessionFromPlanner(idx) {
   ctx.appState.selectedDayIndex = idx;
+  dirtyTabs.TRAINEE = true;
   persistNavState(true);
   switchTab('TRAINEE');
 }
@@ -234,6 +275,7 @@ Object.assign(window, {
   removeCustomSaturdaySession,
   openSetLoggerModal,
   closeSetLoggerModal,
+  openLoggerVideoDemo,
   setLoggerLoadStep,
   setTempSetDirect,
   adjustTempSetValue,
@@ -255,9 +297,17 @@ Object.assign(window, {
   handleReorderSessionFromUI,
   handleMoveSessionToWeekday,
   handleApplyOrderToNextWeek,
+  // Demo Video Modal
+  openVideoDemoModal,
+  closeVideoDemoModal,
+  toggleVideoEditor,
+  handleVideoUrlDraftInput,
+  saveExerciseVideoLink,
+  removeExerciseVideoLink,
   // Planner & Library
   autofillFromLibrary,
   openAddExerciseModal,
+  openEditCustomExercise,
   closeAddExerciseModal,
   switchAddModalTab,
   setLibTypeFilter,
@@ -265,7 +315,9 @@ Object.assign(window, {
   renderLibraryPicker,
   toggleLibSelect,
   toggleLibCue,
+  toggleLibFavorite,
   clearLibSelection,
+  loadMoreLibraryItems,
   confirmAddSelectedFromLibrary,
   applySwapWithLibraryItem,
   deleteCustomLibraryItem,
@@ -293,6 +345,8 @@ Object.assign(window, {
   studioMoveExercise,
   studioLibSearch,
   studioLibFilter,
+  studioLibCurveFilter,
+  studioOpenVideoDemo,
   // 1RM & Plan
   openEditAnchorModal,
   closeEditAnchorModal,
@@ -394,7 +448,8 @@ async function boot() {
 
   await initAppContext({
     onRenderAll: renderAll,
-    onRenderSyncStatus: updateSyncStatusUI
+    onRenderSyncStatus: updateSyncStatusUI,
+    onMarkTabsDirty: markTabsDirty
   });
 
   // Clean up deprecated rest-timer key if present
@@ -402,15 +457,15 @@ async function boot() {
 
   restoreNavState(ctx.appState, ctx.activeClientId, { preferUrl: true });
   persistNavState(true);
-  populateExerciseDatalist();
   updateLibraryCountsUI();
   switchTab(ctx.appState.activeTab || 'TRAINEE');
 
   // Preload lazy 238-exercise JSON during idle time without blocking first paint
   const warmLibrary = () => {
     ensureExerciseLibraryLoaded().then(() => {
-      populateExerciseDatalist();
       updateLibraryCountsUI();
+      if (ctx.appState?.activeTab === 'TRAINEE') renderActiveSession();
+      else if (ctx.appState?.activeTab === 'PLANNER') renderPlannerView();
     }).catch(() => {});
   };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(warmLibrary, { timeout: 2500 });

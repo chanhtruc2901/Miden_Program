@@ -17,7 +17,10 @@ const instanceState = {
   selectedDateKey: null,
   container: null,
   onChange: null,
-  onShare: null
+  onShare: null,
+  openPlateMealIds: new Set(),
+  initializedPlateDefault: false,
+  ideaIndexByMeal: new Map()
 };
 
 function escapeHtml(str) {
@@ -193,43 +196,65 @@ function saveStepsFromInput(container) {
   });
 }
 
-function bindEvents(container, plan) {
-  container.querySelectorAll('[data-action="add-water"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+function bindDelegatedEvents(container) {
+  if (!container || container.dataset.nutriBound === '1') return;
+  container.dataset.nutriBound = '1';
+
+  container.addEventListener('click', (evt) => {
+    const btn = evt.target.closest('[data-action]');
+    if (!btn || !container.contains(btn)) return;
+    const action = btn.getAttribute('data-action');
+    const mealId = btn.getAttribute('data-meal-id') || '';
+
+    if (action === 'add-water') {
       const delta = parseInt(btn.getAttribute('data-ml'), 10) || 0;
       commitDayLog(instanceState.selectedDateKey, (dayLog) => {
         dayLog.waterMl = Math.max(0, (Number(dayLog.waterMl) || 0) + delta);
       });
-    });
-  });
+      return;
+    }
 
-  container.querySelectorAll('[data-action="toggle-meal"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mealId = btn.getAttribute('data-meal-id');
-      if (!mealId) return;
+    if (action === 'toggle-meal' && mealId) {
       commitDayLog(instanceState.selectedDateKey, (dayLog) => {
         const prev = dayLog.meals[mealId] || {};
         dayLog.meals[mealId] = { ...prev, done: !prev.done };
       });
-    });
-  });
+      return;
+    }
 
-  container.querySelectorAll('[data-action="toggle-swap"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mealId = btn.getAttribute('data-meal-id');
-      if (!mealId) return;
+    if (action === 'toggle-swap' && mealId) {
       commitDayLog(instanceState.selectedDateKey, (dayLog) => {
         const prev = dayLog.meals[mealId] || {};
         dayLog.meals[mealId] = { ...prev, swapMediumFat: !prev.swapMediumFat };
       });
-    });
-  });
+      return;
+    }
 
-  container.querySelectorAll('[data-action="scan-meal"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mealId = btn.getAttribute('data-meal-id');
-      if (!mealId) return;
-      const activePlan = plan || engine.getDailyPlan(instanceState.clientId);
+    if (action === 'toggle-plate' && mealId) {
+      if (instanceState.openPlateMealIds.has(mealId)) instanceState.openPlateMealIds.delete(mealId);
+      else instanceState.openPlateMealIds.add(mealId);
+      renderNutritionView(container, {
+        clientId: instanceState.clientId,
+        onChange: instanceState.onChange,
+        onShare: instanceState.onShare
+      });
+      return;
+    }
+
+    if (action === 'shuffle-idea' && mealId) {
+      const cur = Number(instanceState.ideaIndexByMeal.get(mealId)) || 0;
+      instanceState.ideaIndexByMeal.set(mealId, (cur + 1) % 4);
+      instanceState.openPlateMealIds.add(mealId);
+      renderNutritionView(container, {
+        clientId: instanceState.clientId,
+        onChange: instanceState.onChange,
+        onShare: instanceState.onShare
+      });
+      return;
+    }
+
+    if (action === 'scan-meal' && mealId) {
+      const activePlan = engine.getDailyPlan(instanceState.clientId);
       const meal = activePlan?.meals?.find((m) => m.id === mealId);
       if (!meal) return;
       const allLogs = idbStore.getNutritionLogs(instanceState.clientId);
@@ -250,11 +275,10 @@ function bindEvents(container, plan) {
           });
         }
       });
-    });
-  });
+      return;
+    }
 
-  container.querySelectorAll('[data-action="select-date"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    if (action === 'select-date') {
       const targetKey = btn.getAttribute('data-date-key');
       if (!targetKey) return;
       instanceState.selectedDateKey = targetKey;
@@ -263,23 +287,21 @@ function bindEvents(container, plan) {
         onChange: instanceState.onChange,
         onShare: instanceState.onShare
       });
-    });
-  });
+      return;
+    }
 
-  const guideBtn = container.querySelector('[data-action="open-guide"]');
-  if (guideBtn) guideBtn.addEventListener('click', openPlatingGuide);
+    if (action === 'open-guide') {
+      openPlatingGuide();
+      return;
+    }
 
-  const shareBtn = container.querySelector('[data-action="share-meal-plan"]');
-  if (shareBtn) {
-    shareBtn.addEventListener('click', () => {
+    if (action === 'share-meal-plan') {
       if (typeof instanceState.onShare === 'function') instanceState.onShare();
       else if (typeof window !== 'undefined' && typeof window.openShareCardModal === 'function') window.openShareCardModal('nutrition');
-    });
-  }
+      return;
+    }
 
-  const coachBtn = container.querySelector('[data-action="open-coach"]');
-  if (coachBtn) {
-    coachBtn.addEventListener('click', () => {
+    if (action === 'open-coach') {
       openNutritionSetup({
         clientId: instanceState.clientId,
         onSave: (savedCfg) => {
@@ -297,27 +319,36 @@ function bindEvents(container, plan) {
           });
         }
       });
-    });
-  }
+      return;
+    }
 
-  const saveStepsBtn = container.querySelector('[data-action="save-steps"]');
-  if (saveStepsBtn) saveStepsBtn.addEventListener('click', () => saveStepsFromInput(container));
+    if (action === 'save-steps') {
+      saveStepsFromInput(container);
+    }
+  });
 
-  const stepsInput = container.querySelector('#nutriStepsInput');
-  if (stepsInput) {
-    stepsInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        saveStepsFromInput(container);
-      }
-    });
-    stepsInput.addEventListener('change', () => saveStepsFromInput(container));
-  }
+  container.addEventListener('keydown', (evt) => {
+    if (evt.target && evt.target.id === 'nutriStepsInput' && evt.key === 'Enter') {
+      evt.preventDefault();
+      saveStepsFromInput(container);
+    }
+  });
+
+  container.addEventListener('change', (evt) => {
+    if (evt.target && evt.target.id === 'nutriStepsInput') {
+      saveStepsFromInput(container);
+    }
+  });
 }
 
 export function renderNutritionView(container, opts = {}) {
   if (!container) return;
-  instanceState.clientId = opts.clientId || instanceState.clientId || 'be-mi';
+  const nextClientId = opts.clientId || instanceState.clientId || 'be-mi';
+  if (nextClientId !== instanceState.clientId) {
+    instanceState.initializedPlateDefault = false;
+    instanceState.openPlateMealIds.clear();
+  }
+  instanceState.clientId = nextClientId;
   instanceState.container = container;
   if (typeof opts.onChange === 'function') instanceState.onChange = opts.onChange;
   if (typeof opts.onShare === 'function') instanceState.onShare = opts.onShare;
@@ -331,7 +362,20 @@ export function renderNutritionView(container, opts = {}) {
   const weekDays = getCurrentWeekDates();
   const streak = computeStreak(allLogs, plan, toDateKey(new Date()));
 
-  const mealsHtml = plan.meals.map((meal) => renderMealCard(meal, dayLog.meals && dayLog.meals[meal.id])).join('');
+  if (!instanceState.initializedPlateDefault && plan.meals.length > 0) {
+    instanceState.initializedPlateDefault = true;
+    const firstOpen = plan.meals.find((m) => !(dayLog.meals && dayLog.meals[m.id] && dayLog.meals[m.id].done)) || plan.meals[0];
+    if (firstOpen) instanceState.openPlateMealIds.add(firstOpen.id);
+  }
+
+  const mealsHtml = plan.meals.map((meal) => renderMealCard(
+    meal,
+    dayLog.meals && dayLog.meals[meal.id],
+    {
+      plateOpen: instanceState.openPlateMealIds.has(meal.id),
+      ideaIndex: instanceState.ideaIndexByMeal.get(meal.id) || 0
+    }
+  )).join('');
 
   const dotsHtml = weekDays.map((wd) => {
     const wSummary = computeDaySummary(getDayLog(allLogs, wd.dateKey), plan);
@@ -375,101 +419,103 @@ export function renderNutritionView(container, opts = {}) {
         </div>
       </div>
 
-      <div class="nutri-macro-strip">
-        <div class="nutri-macro-strip-top">
-          <span class="mono nutri-ms-kcal">${plan.targets.totalKcal} <small>kcal</small></span>
-          <span class="nutri-ms-meta mono">BMR ${plan.bodyMetrics.bmr} · TDEE ${plan.bodyMetrics.tdee}</span>
-          <span class="nutri-match-pill ${plan.autoPortions.isMatched ? 'is-sage' : 'is-amber'} mono">${plan.autoPortions.matchPct.kcal}%</span>
+      <div class="nutri-layout-grid">
+        <div class="nutri-macro-strip nutri-area-macro">
+          <div class="nutri-macro-strip-top">
+            <span class="mono nutri-ms-kcal">${plan.targets.totalKcal} <small>kcal</small></span>
+            <span class="nutri-ms-meta mono">BMR ${plan.bodyMetrics.bmr} · TDEE ${plan.bodyMetrics.tdee}</span>
+            <span class="nutri-match-pill ${plan.autoPortions.isMatched ? 'is-sage' : 'is-amber'} mono">${plan.autoPortions.matchPct.kcal}%</span>
+          </div>
+          <div class="nutri-macro-strip-bars mono">
+            <span><b>P</b> ${plan.targets.proteinG}g (${plan.targets.proteinPct}%)</span>
+            <span><b>C</b> ${plan.targets.carbG}g (${plan.targets.carbPct}%)</span>
+            <span><b>F</b> ${plan.targets.fatG}g (${plan.targets.fatPct}%)</span>
+          </div>
         </div>
-        <div class="nutri-macro-strip-bars mono">
-          <span><b>P</b> ${plan.targets.proteinG}g (${plan.targets.proteinPct}%)</span>
-          <span><b>C</b> ${plan.targets.carbG}g (${plan.targets.carbPct}%)</span>
-          <span><b>F</b> ${plan.targets.fatG}g (${plan.targets.fatPct}%)</span>
-        </div>
+
+        <section class="card stack-md nutri-summary-card nutri-area-summary" aria-label="Daily progress">
+          <div class="nutri-rings-grid">
+            <div class="nutri-ring-item">
+              <div class="nutri-ring-wrap">
+                ${renderRingSvg(summary.mealPct, summary.mealPct >= 0.8 ? 'var(--sage)' : 'var(--accent)', 'Meals')}
+                <span class="nutri-ring-center mono">${summary.completedMeals}/${summary.totalMeals}</span>
+              </div>
+              <span class="nutri-ring-label">Meals</span>
+              <span class="nutri-ring-sub mono">${summary.completedMeals}/${summary.totalMeals} meals</span>
+            </div>
+
+            <div class="nutri-ring-item">
+              <div class="nutri-ring-wrap">
+                ${renderRingSvg(summary.waterPct, summary.waterPct >= 0.8 ? 'var(--sage)' : 'var(--chart-secondary)', 'Hydration')}
+                <span class="nutri-ring-center mono">${Math.round(summary.waterPct * 100)}%</span>
+              </div>
+              <span class="nutri-ring-label">Hydration</span>
+              <span class="nutri-ring-sub mono">${formatLiters(summary.waterL)}/${formatLiters(summary.waterTargetL)} L</span>
+            </div>
+
+            <div class="nutri-ring-item">
+              <div class="nutri-ring-wrap">
+                ${renderRingSvg(summary.stepsPct, summary.stepsPct >= 0.8 ? 'var(--sage)' : 'var(--amber)', 'Steps')}
+                <span class="nutri-ring-center mono">${Math.round(summary.stepsPct * 100)}%</span>
+              </div>
+              <span class="nutri-ring-label">Steps</span>
+              <span class="nutri-ring-sub mono">${formatNumber(summary.steps)}/${formatNumber(summary.stepsTarget)}</span>
+            </div>
+          </div>
+
+          <div class="nutri-quick-divider"></div>
+
+          <div class="nutri-quick-row">
+            <span class="nutri-quick-label">${icon('droplet', 15)}<span>Quick Hydration</span></span>
+            <div class="nutri-water-actions">
+              <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="250">+250ml</button>
+              <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="500">+500ml</button>
+              <button type="button" class="nutri-chip-btn nutri-chip-muted" data-action="add-water" data-ml="-250" aria-label="Subtract 250ml">-250</button>
+            </div>
+          </div>
+
+          <div class="nutri-quick-row nutri-steps-row">
+            <label class="nutri-quick-label" for="nutriStepsInput">${icon('footprints', 15)}<span>End-of-Day Steps</span></label>
+            <div class="nutri-steps-input-wrap">
+              <input id="nutriStepsInput"
+                type="text"
+                inputMode="decimal"
+                autocomplete="off"
+                class="nutri-steps-input mono"
+                placeholder="e.g. 7200"
+                value="${escapeHtml(dayLog.steps > 0 ? String(dayLog.steps) : '')}"
+                data-action="steps-input" />
+              <button type="button" class="nutri-steps-save-btn" data-action="save-steps">Save</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="stack-sm nutri-meals-section nutri-area-meals" aria-label="Hand-portion meals">
+          <div class="nutri-section-head">
+            <h3 class="nutri-section-title">Hand-Portion Meals</h3>
+            <span class="nutri-section-hint mono">${summary.completedMeals}/${summary.totalMeals} done</span>
+          </div>
+          <div class="stack-sm">${mealsHtml}</div>
+        </section>
+
+        <section class="card stack-sm nutri-adherence-card nutri-area-adherence" aria-label="7-day adherence">
+          <div class="nutri-adherence-head">
+            <div>
+              <h3 class="nutri-section-title">7-Day Adherence</h3>
+              <p class="nutri-adherence-sub">Tap any day to review or update</p>
+            </div>
+            <span class="nutri-streak-pill mono">${icon('flame', 13)}<span>${streak}-day streak</span></span>
+          </div>
+          <div class="nutri-week-dots">${dotsHtml}</div>
+          <div class="nutri-legend-row">
+            <span class="nutri-legend-item"><span class="nutri-legend-dot is-sage"></span>≥80% meals + water</span>
+            <span class="nutri-legend-item"><span class="nutri-legend-dot is-amber"></span>Partial</span>
+            <span class="nutri-legend-item"><span class="nutri-legend-dot is-empty"></span>Not logged</span>
+          </div>
+        </section>
       </div>
-
-      <section class="card stack-md nutri-summary-card" aria-label="Daily progress">
-        <div class="nutri-rings-grid">
-          <div class="nutri-ring-item">
-            <div class="nutri-ring-wrap">
-              ${renderRingSvg(summary.mealPct, summary.mealPct >= 0.8 ? 'var(--sage)' : 'var(--accent)', 'Meals')}
-              <span class="nutri-ring-center mono">${summary.completedMeals}/${summary.totalMeals}</span>
-            </div>
-            <span class="nutri-ring-label">Meals</span>
-            <span class="nutri-ring-sub mono">${summary.completedMeals}/${summary.totalMeals} meals</span>
-          </div>
-
-          <div class="nutri-ring-item">
-            <div class="nutri-ring-wrap">
-              ${renderRingSvg(summary.waterPct, summary.waterPct >= 0.8 ? 'var(--sage)' : 'var(--chart-secondary)', 'Hydration')}
-              <span class="nutri-ring-center mono">${Math.round(summary.waterPct * 100)}%</span>
-            </div>
-            <span class="nutri-ring-label">Hydration</span>
-            <span class="nutri-ring-sub mono">${formatLiters(summary.waterL)}/${formatLiters(summary.waterTargetL)} L</span>
-          </div>
-
-          <div class="nutri-ring-item">
-            <div class="nutri-ring-wrap">
-              ${renderRingSvg(summary.stepsPct, summary.stepsPct >= 0.8 ? 'var(--sage)' : 'var(--amber)', 'Steps')}
-              <span class="nutri-ring-center mono">${Math.round(summary.stepsPct * 100)}%</span>
-            </div>
-            <span class="nutri-ring-label">Steps</span>
-            <span class="nutri-ring-sub mono">${formatNumber(summary.steps)}/${formatNumber(summary.stepsTarget)}</span>
-          </div>
-        </div>
-
-        <div class="nutri-quick-divider"></div>
-
-        <div class="nutri-quick-row">
-          <span class="nutri-quick-label">${icon('droplet', 15)}<span>Quick Hydration</span></span>
-          <div class="nutri-water-actions">
-            <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="250">+250ml</button>
-            <button type="button" class="nutri-chip-btn" data-action="add-water" data-ml="500">+500ml</button>
-            <button type="button" class="nutri-chip-btn nutri-chip-muted" data-action="add-water" data-ml="-250" aria-label="Subtract 250ml">-250</button>
-          </div>
-        </div>
-
-        <div class="nutri-quick-row nutri-steps-row">
-          <label class="nutri-quick-label" for="nutriStepsInput">${icon('footprints', 15)}<span>End-of-Day Steps</span></label>
-          <div class="nutri-steps-input-wrap">
-            <input id="nutriStepsInput"
-              type="text"
-              inputMode="decimal"
-              autocomplete="off"
-              class="nutri-steps-input mono"
-              placeholder="e.g. 7200"
-              value="${escapeHtml(dayLog.steps > 0 ? String(dayLog.steps) : '')}"
-              data-action="steps-input" />
-            <button type="button" class="nutri-steps-save-btn" data-action="save-steps">Save</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="stack-sm nutri-meals-section" aria-label="Hand-portion meals">
-        <div class="nutri-section-head">
-          <h3 class="nutri-section-title">Hand-Portion Meals</h3>
-          <span class="nutri-section-hint mono">${summary.completedMeals}/${summary.totalMeals} done</span>
-        </div>
-        <div class="stack-sm">${mealsHtml}</div>
-      </section>
-
-      <section class="card stack-sm nutri-adherence-card" aria-label="7-day adherence">
-        <div class="nutri-adherence-head">
-          <div>
-            <h3 class="nutri-section-title">7-Day Adherence</h3>
-            <p class="nutri-adherence-sub">Tap any day to review or update</p>
-          </div>
-          <span class="nutri-streak-pill mono">${icon('flame', 13)}<span>${streak}-day streak</span></span>
-        </div>
-        <div class="nutri-week-dots">${dotsHtml}</div>
-        <div class="nutri-legend-row">
-          <span class="nutri-legend-item"><span class="nutri-legend-dot is-sage"></span>≥80% meals + water</span>
-          <span class="nutri-legend-item"><span class="nutri-legend-dot is-amber"></span>Partial</span>
-          <span class="nutri-legend-item"><span class="nutri-legend-dot is-empty"></span>Not logged</span>
-        </div>
-      </section>
     </div>
   `;
 
-  bindEvents(container, plan);
+  bindDelegatedEvents(container);
 }

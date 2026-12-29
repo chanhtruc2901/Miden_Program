@@ -95,6 +95,13 @@
   --chart-secondary: #A77E5F;
   --track-bg: rgba(203, 179, 146, 0.45);
   --track-planned: rgba(167, 126, 95, 0.38);
+  --plate-ceramic: #FAF6F0;
+  --plate-rim: #CBB392;
+  --plate-protein: #E8C7B2;
+  --plate-carb: #EFE0BF;
+  --plate-veg: #C6DFCE;
+  --plate-fat: #EED59F;
+  --plate-side: #EBC8C2;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236C5042' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
 
   /* Typography */
@@ -203,6 +210,13 @@
   --chart-secondary: #A77E5F;
   --track-bg: rgba(203, 179, 146, 0.2);
   --track-planned: rgba(223, 202, 174, 0.3);
+  --plate-ceramic: #2C231B;
+  --plate-rim: #6D5643;
+  --plate-protein: #7D543D;
+  --plate-carb: #806841;
+  --plate-veg: #38664E;
+  --plate-fat: #8F6D2E;
+  --plate-side: #7E4E4A;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23DFCAAE' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
