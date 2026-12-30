@@ -1061,6 +1061,243 @@ test('idbStore library_prefs and index.html #videoDemoModal WAI-ARIA + CSS token
   });
 });
 
+test('mergeClientProgramsSmart drops untouched default weeks & mergeSessionSmart shrinks uncompleted sets', () => {
+  const untouchedDefault = {
+    selectedWeekId: 'MACRO3_B1_W2_1',
+    selectedDayIndex: 0,
+    weeks: [
+      {
+        id: 'MACRO3_B1_W2_1',
+        weekNumber: 2,
+        label: 'Default Week 2',
+        blockName: 'Block 1',
+        sessions: [
+          {
+            id: 'S_M3_1_0_0',
+            dayOrder: 1,
+            dayShort: 'Mon (07/12)',
+            title: 'OLD DEFAULT',
+            cardioDone: false,
+            exercises: [
+              { id: 'EX_OLD', name: 'DEADLIFT', sets: 4, reps: 5, load: 80, logs: [
+                { set: 1, load: 80, reps: 5, rpe: 8, done: false },
+                { set: 2, load: 80, reps: 5, rpe: 8, done: false },
+                { set: 3, load: 80, reps: 5, rpe: 8, done: false },
+                { set: 4, load: 80, reps: 5, rpe: 8, done: false }
+              ] }
+            ]
+          }
+        ]
+      }
+    ]
+  };
 
+  const remoteRow = sessionToSupabaseRow(
+    'be-mi',
+    { id: 'W_LIVE_2', weekNumber: 2, label: 'Block 1 • Week 2 (07/12 - 11/12/2026)', blockName: 'Block 1' },
+    {
+      id: 'S_LIVE_1',
+      dayOrder: 1,
+      dayShort: 'Mon (07/12)',
+      title: 'COACH UPDATED LOWER',
+      updatedAtMs: 5000,
+      exercises: [
+        { id: 'EX_NEW', name: 'SUMO DEADLIFT', sets: 3, reps: 6, load: 85, logs: [
+          { set: 1, load: 85, reps: 6, rpe: 8, done: false },
+          { set: 2, load: 85, reps: 6, rpe: 8, done: false },
+          { set: 3, load: 85, reps: 6, rpe: 8, done: false }
+        ] }
+      ]
+    }
+  );
 
+  const merged = mergeClientProgramsSmart(untouchedDefault, [remoteRow]);
+  assert.equal(merged.weeks.length, 1, 'Untouched default week must NOT linger as duplicate');
+  assert.equal(merged.weeks[0].id, 'W_LIVE_2');
+  assert.equal(merged.weeks[0].sessions[0].exercises[0].name, 'SUMO DEADLIFT');
 
+  // Coach shrinks sets from 4 -> 3: uncompleted Set 4 must be removed, but completed Set 4 must be kept
+  const local4Undone = {
+    id: 'S1',
+    updatedAtMs: 1000,
+    exercises: [{
+      id: 'EX1', name: 'HIP THRUST', sets: 4, reps: 8, load: 120,
+      logs: [
+        { set: 1, load: 120, reps: 8, rpe: 8, done: true },
+        { set: 2, load: 120, reps: 8, rpe: 8, done: false },
+        { set: 3, load: 120, reps: 8, rpe: 8, done: false },
+        { set: 4, load: 120, reps: 8, rpe: 8, done: false }
+      ]
+    }]
+  };
+  const remote3Sets = {
+    id: 'S1',
+    updatedAtMs: 2000,
+    exercises: [{
+      id: 'EX1', name: 'HIP THRUST', sets: 3, reps: 10, load: 125,
+      logs: [
+        { set: 1, load: 125, reps: 10, rpe: 8, done: false },
+        { set: 2, load: 125, reps: 10, rpe: 8, done: false },
+        { set: 3, load: 125, reps: 10, rpe: 8, done: false }
+      ]
+    }]
+  };
+  const shrunk = mergeSessionSmart(local4Undone, remote3Sets);
+  assert.equal(shrunk.exercises[0].sets, 3, 'Uncompleted 4th set must be trimmed when Coach reduces to 3 sets');
+  assert.equal(shrunk.exercises[0].logs.length, 3);
+  assert.equal(shrunk.exercises[0].logs[0].done, true, 'Completed set 1 must stay preserved');
+  assert.equal(shrunk.exercises[0].logs[1].load, 125, 'Undone sets must pick up Coach updated load');
+
+  // If Set 4 WAS completed, preserve it!
+  local4Undone.exercises[0].logs[3].done = true;
+  const preservedDone4 = mergeSessionSmart(local4Undone, remote3Sets);
+  assert.equal(preservedDone4.exercises[0].logs.length, 4, 'Completed 4th set must never be lost');
+});
+
+test('pairMode pulls first on 2nd iPhone without overwriting Supabase, and seeds only when Cloud is empty', async () => {
+  const { createSyncEngine } = await import('../services/syncEngine.js');
+  const { buildDefaultState } = await import('../data/defaultProgram.js');
+
+  idbStore.resetMemoryCacheForTests();
+  const supaCfg = { url: 'https://demo.supabase.co', anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.valid', token: 'secret-token-123', autoSync: true };
+  await idbStore.saveSupabaseConfig(supaCfg);
+  await idbStore.saveClientRegistry({ activeClientId: 'be-mi', clients: [{ id: 'be-mi', name: 'Bé Mi', programLabel: 'Macro 3', createdAt: 0 }] });
+  const freshDefault = buildDefaultState();
+  await idbStore.saveState('be-mi', freshDefault);
+
+  const coachRow = sessionToSupabaseRow(
+    'be-mi',
+    { id: 'MACRO3_B1_W2_1', weekNumber: 2, label: 'Block 1 • Week 2 (07/12 - 11/12/2026)', blockName: 'Block 1' },
+    {
+      id: 'S_M3_1_0_0',
+      dayOrder: 1,
+      dayShort: 'Mon (07/12)',
+      title: 'GLUTE - COACH NEW',
+      updatedAtMs: 1700000000000,
+      exercises: [
+        { id: 'EX_COACH', name: 'KAS GLUTE BRIDGE', sets: 3, reps: 12, load: 110, logs: [
+          { set: 1, load: 110, reps: 12, rpe: 8, done: false },
+          { set: 2, load: 110, reps: 12, rpe: 8, done: false },
+          { set: 3, load: 110, reps: 12, rpe: 8, done: false }
+        ] }
+      ]
+    }
+  );
+
+  const postedTables = [];
+  const fetchCacheModes = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    fetchCacheModes.push(init.cache);
+    const u = String(url);
+    if (init.method === 'POST') {
+      postedTables.push(u);
+      return { ok: true, json: async () => [], text: async () => '' };
+    }
+    if (u.includes('/program_sessions')) return { ok: true, json: async () => [coachRow], text: async () => '' };
+    if (u.includes('/clients')) return { ok: true, json: async () => [{ id: 'be-mi', name: 'Bé Mi', program_meta: { programLabel: 'Macro 4' }, updated_at: new Date(1700000000000).toISOString() }, { id: 'chloe', name: 'Chloe', program_meta: { programLabel: 'Cut' }, updated_at: new Date(1700000000000).toISOString() }], text: async () => '' };
+    return { ok: true, json: async () => [], text: async () => '' };
+  };
+
+  try {
+    const engine = createSyncEngine({ store: idbStore });
+    const res = await engine.syncNow({
+      clientId: 'be-mi',
+      pairMode: true,
+      seedSnapshot: { clientName: 'Bé Mi', programLabel: 'Macro 3', state: freshDefault }
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.seededEmptyCloud, false);
+    assert.equal(postedTables.length, 0, 'Fresh 2nd iPhone must NEVER POST stale defaults over existing Supabase rows');
+    assert.ok(fetchCacheModes.every((m) => m === 'no-store'), 'All Supabase fetches must use cache: no-store');
+
+    const syncedState = idbStore.getState('be-mi');
+    assert.equal(syncedState.weeks.length, 1, 'Untouched default weeks must be replaced by remote program');
+    assert.equal(syncedState.weeks[0].sessions[0].exercises[0].name, 'KAS GLUTE BRIDGE');
+    assert.equal(idbStore.getClientRegistry().clients.length, 2, 'Remote client Chloe must merge into registry');
+    assert.equal(idbStore.getClientRegistry().clients[0].programLabel, 'Macro 4');
+
+    // Now test pairing against an EMPTY cloud DB -> should seed automatically
+    idbStore.resetMemoryCacheForTests();
+    await idbStore.saveSupabaseConfig(supaCfg);
+    await idbStore.saveState('be-mi', freshDefault);
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (init.method === 'POST') {
+        postedTables.push(u);
+        return { ok: true, json: async () => [], text: async () => '' };
+      }
+      return { ok: true, json: async () => [], text: async () => '' };
+    };
+    const resSeed = await engine.syncNow({
+      clientId: 'be-mi',
+      pairMode: true,
+      seedSnapshot: { clientName: 'Bé Mi', programLabel: 'Macro 3', state: freshDefault }
+    });
+    assert.equal(resSeed.ok, true);
+    assert.equal(resSeed.seededEmptyCloud, true);
+    assert.ok(postedTables.some((u) => u.includes('/program_sessions')), 'Empty cloud DB must be seeded');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Outbox flush race preserves newer in-flight edit & self-healing reconciliation pushes back newer local session', async () => {
+  const { createSyncEngine } = await import('../services/syncEngine.js');
+
+  idbStore.resetMemoryCacheForTests();
+  const supaCfg = { url: 'https://demo.supabase.co', anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.valid', token: 'secret-token-123', autoSync: false };
+  await idbStore.saveSupabaseConfig(supaCfg);
+
+  const wk = { id: 'W1', weekNumber: 1, label: 'Week 1 (01/12 - 05/12/2026)', blockName: 'Block 1' };
+  const sEdit1 = { id: 'S1', dayOrder: 1, dayShort: 'Mon (01/12)', title: 'EDIT 1', updatedAtMs: 2000, exercises: [{ id: 'E1', name: 'SQUAT', sets: 3, reps: 5, load: 60, logs: [{ set: 1, load: 60, reps: 5, rpe: 8, done: false }] }] };
+  const sEdit2 = { id: 'S1', dayOrder: 1, dayShort: 'Mon (01/12)', title: 'EDIT 2', updatedAtMs: 3000, exercises: [{ id: 'E1', name: 'SQUAT', sets: 3, reps: 5, load: 65, logs: [{ set: 1, load: 65, reps: 5, rpe: 8, done: false }] }] };
+  await idbStore.saveState('be-mi', { selectedWeekId: 'W1', selectedDayIndex: 0, weeks: [{ ...wk, sessions: [sEdit1] }] });
+
+  const engine = createSyncEngine({ store: idbStore });
+  await engine.queueDelta('session', 'W1::S1', 'be-mi', { week: wk, session: sEdit1, updatedAtMs: 2000 });
+
+  let injectedConcurrentEdit = false;
+  const pushedBodies = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (init.method === 'POST' && u.includes('/program_sessions')) {
+      pushedBodies.push(JSON.parse(init.body));
+      if (!injectedConcurrentEdit) {
+        injectedConcurrentEdit = true;
+        // Simulate Coach making Edit 2 on the exact same session while Edit 1 is uploading!
+        await idbStore.saveState('be-mi', { selectedWeekId: 'W1', selectedDayIndex: 0, weeks: [{ ...wk, sessions: [sEdit2] }] });
+        await engine.queueDelta('session', 'W1::S1', 'be-mi', { week: wk, session: sEdit2, updatedAtMs: 3000 });
+      }
+      return { ok: true, json: async () => [], text: async () => '' };
+    }
+    if (u.includes('/program_sessions')) {
+      return { ok: true, json: async () => [sessionToSupabaseRow('be-mi', wk, sEdit1)], text: async () => '' };
+    }
+    return { ok: true, json: async () => [], text: async () => '' };
+  };
+
+  try {
+    const res1 = await engine.syncNow({ clientId: 'be-mi', silent: true });
+    assert.equal(res1.ok, true);
+    assert.equal(idbStore.getOutbox().length, 1, 'Edit 2 queued mid-upload must NOT be wiped by Edit 1 clearOutboxEntries');
+    assert.equal(idbStore.getOutbox()[0].payload.session.title, 'EDIT 2');
+
+    // Now test self-healing push-back when outbox is empty but local session is strictly newer than Supabase
+    await idbStore.clearOutboxIds(idbStore.getOutbox().map((e) => e.id));
+    assert.equal(idbStore.getOutbox().length, 0);
+    pushedBodies.length = 0;
+
+    const res2 = await engine.syncNow({ clientId: 'be-mi', silent: true });
+    assert.equal(res2.ok, true);
+    assert.equal(pushedBodies.length, 1, 'Self-healing reconciliation must push newer local Edit 2 back to Supabase');
+    assert.equal(pushedBodies[0][0].title, 'EDIT 2');
+
+    // Verify foreground auto-sync is wired in main.js
+    const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+    assert.ok(mainJs.includes('triggerForegroundSync') && mainJs.includes("addEventListener('visibilitychange'") && mainJs.includes("addEventListener('pageshow'"));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

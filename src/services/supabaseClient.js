@@ -86,6 +86,7 @@ export async function testConnection(cfg) {
   try {
     const res = await fetch(`${norm.url}/rest/v1/rpc/mitrack_ping`, {
       method: 'POST',
+      cache: 'no-store',
       headers: buildHeaders(norm),
       body: '{}'
     });
@@ -114,6 +115,7 @@ export async function selectRows(cfg, table, queryParams = {}) {
   const url = `${norm.url}/rest/v1/${table}${qs ? `?${qs}` : ''}`;
   const res = await fetch(url, {
     method: 'GET',
+    cache: 'no-store',
     headers: buildHeaders(norm, { Accept: 'application/json' })
   });
   if (!res.ok) {
@@ -131,6 +133,7 @@ export async function upsertRows(cfg, table, rows, onConflict = '') {
   const url = `${norm.url}/rest/v1/${table}${qs}`;
   const res = await fetch(url, {
     method: 'POST',
+    cache: 'no-store',
     headers: buildHeaders(norm, {
       Prefer: 'resolution=merge-duplicates,return=minimal'
     }),

@@ -22,6 +22,7 @@ import {
   ctx,
   DEFAULT_CLIENT_ID,
   escapeHtml,
+  getActiveClient,
   clientName,
   makeClientId,
   loadClientStateFor,
@@ -39,7 +40,7 @@ import {
 import { openModal, closeModal } from '../../ui/modalManager.js';
 import { syncThemeToggleUI } from '../../ui/theme.js';
 
-export const APP_VERSION = 'v9.4';
+export const APP_VERSION = 'v9.4.1';
 
 let editingClientId = null;
 let deleteClientArmedUntil = 0;
@@ -189,17 +190,30 @@ export async function saveAndTestSupabaseConfig() {
 
   await idbStore.saveSupabaseConfig({ ...raw, lastSyncedAt: null, lastSyncedAtMs: 0 });
   if (ctx.syncEngine) {
-    await ctx.syncEngine.queueFullClientSnapshot(
-      ctx.activeClientId,
-      clientName(),
-      ctx.appState,
-      nutritionEngine.loadConfig(ctx.activeClientId),
-      idbStore.getNutritionLogs(ctx.activeClientId),
-      idbStore.getCustomExercises(true)
-    );
-    const res = await ctx.syncEngine.syncNow({ clientId: ctx.activeClientId });
-    if (res.ok) showToast('✅ Connected & synced with Supabase!');
-    else showToast('Connected to Supabase (pending sync retry)');
+    const activeClient = getActiveClient();
+    const res = await ctx.syncEngine.syncNow({
+      clientId: ctx.activeClientId,
+      pairMode: true,
+      seedSnapshot: {
+        clientName: clientName(),
+        programLabel: activeClient?.programLabel || '',
+        state: ctx.appState,
+        nutritionConfig: nutritionEngine.loadConfig(ctx.activeClientId),
+        nutritionLogs: idbStore.getNutritionLogs(ctx.activeClientId),
+        customExercises: idbStore.getCustomExercises(true)
+      }
+    });
+    if (res.ok) {
+      if (res.seededEmptyCloud) {
+        showToast('✅ Connected & uploaded program to Supabase!');
+      } else if (res.pulledSessions > 0) {
+        showToast(`✅ Connected & synced (${res.pulledSessions} sessions from Cloud)!`);
+      } else {
+        showToast('✅ Connected & synced with Supabase!');
+      }
+    } else {
+      showToast('Connected to Supabase (pending sync retry)');
+    }
   }
   updateSyncStatusUI();
 }
@@ -276,12 +290,27 @@ export async function triggerSyncNow(notifyUser = true) {
     return false;
   }
   if (notifyUser) showToast('Syncing changes with Supabase...');
-  const res = await ctx.syncEngine.syncNow({ clientId: ctx.activeClientId });
+  const res = await ctx.syncEngine.syncNow({ clientId: ctx.activeClientId, silent: !notifyUser });
   if (res.ok) {
-    if (notifyUser) showToast(`✅ Synced (${res.pushedCount || 0} delta update${res.pushedCount === 1 ? '' : 's'})!`);
+    if (notifyUser) {
+      const pushed = res.pushedCount || 0;
+      const pulled = res.pulledSessions || 0;
+      if (pushed > 0) {
+        showToast(`✅ Synced (${pushed} pushed • ${pulled} cloud sessions)!`);
+      } else if (res.remoteChanged) {
+        showToast(`✅ Updated from Cloud (${pulled} sessions)!`);
+      } else {
+        showToast(`✅ Up to date with Cloud (${pulled} sessions)`);
+      }
+    }
     return true;
   }
-  if (notifyUser) showToast(res.reason === 'offline' ? 'Offline — changes stay queued safely' : `⚠️ ${res.message || 'Sync error'}`);
+  if (notifyUser) {
+    const msg = res.reason === 'offline'
+      ? 'Offline — changes stay queued safely'
+      : (res.reason === 'busy' ? 'Sync already in progress — finishing shortly' : `⚠️ ${res.message || 'Sync error'}`);
+    showToast(msg);
+  }
   return false;
 }
 
@@ -330,11 +359,13 @@ export function importBackupJson(event) {
       persistNavState(true);
       saveStateLocal(true);
       if (ctx.syncEngine) {
+        const activeClient = getActiveClient();
         await ctx.syncEngine.queueFullClientSnapshot(
           ctx.activeClientId, clientName(), ctx.appState,
           nutritionEngine.loadConfig(ctx.activeClientId),
           idbStore.getNutritionLogs(ctx.activeClientId),
-          idbStore.getCustomExercises(true)
+          idbStore.getCustomExercises(true),
+          { includeDefaults: true, forceStamp: true, programLabel: activeClient?.programLabel || '' }
         );
         ctx.syncEngine.scheduleSync(500);
       }
@@ -466,13 +497,23 @@ export async function saveClientForm() {
     return;
   }
   const programLabel = document.getElementById('clientProgramLabelInput').value.trim() || 'Program';
+  const now = Date.now();
 
   if (editingClientId) {
     const target = ctx.clientRegistry.clients.find((c) => c.id === editingClientId);
     if (!target) return;
     target.name = name;
     target.programLabel = programLabel;
+    target.updatedAtMs = now;
     await idbStore.saveClientRegistry(ctx.clientRegistry);
+    if (ctx.syncEngine) {
+      await ctx.syncEngine.queueDelta('client', target.id, target.id, {
+        name,
+        programLabel,
+        programMeta: { programLabel },
+        updatedAtMs: now
+      });
+    }
     closeClientForm();
     renderClientList();
     triggerRenderAll();
@@ -482,7 +523,7 @@ export async function saveClientForm() {
 
   const source = document.getElementById('clientProgramSource').value;
   const newId = makeClientId(name);
-  ctx.clientRegistry.clients.push({ id: newId, name, programLabel, createdAt: Date.now() });
+  ctx.clientRegistry.clients.push({ id: newId, name, programLabel, createdAt: now, updatedAtMs: now });
   await idbStore.saveClientRegistry(ctx.clientRegistry);
 
   let initState;
@@ -494,7 +535,7 @@ export async function saveClientForm() {
         selectedWeekId: clonedWeeks[0].id,
         selectedDayIndex: 0,
         selectedChartLift: 'DEADLIFT',
-        updatedAtMs: Date.now(),
+        updatedAtMs: now,
         anchors: defaultAnchorsForNewClient(),
         e1rmHistory: [],
         weeks: clonedWeeks
@@ -506,7 +547,21 @@ export async function saveClientForm() {
       weekCount: document.getElementById('clientWeekCount').value
     });
   }
+  (initState.weeks || []).forEach((w) => {
+    (w.sessions || []).forEach((s) => { s.updatedAtMs = now; });
+  });
   await idbStore.saveState(newId, initState);
+  if (ctx.syncEngine) {
+    await ctx.syncEngine.queueFullClientSnapshot(
+      newId,
+      name,
+      initState,
+      nutritionEngine.loadConfig(newId),
+      {},
+      [],
+      { includeDefaults: true, forceStamp: true, programLabel }
+    );
+  }
   closeClientForm();
   await switchClient(newId);
 }

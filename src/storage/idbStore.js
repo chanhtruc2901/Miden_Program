@@ -38,6 +38,7 @@ const mem = {
 let dbPromise = null;
 let idbAvailable = false;
 let initialized = false;
+let outboxSeq = 0;
 
 function hasIndexedDB() {
   try {
@@ -191,7 +192,10 @@ async function loadAllIntoMemory(db) {
 
   mem.outbox.clear();
   for (const row of outboxRows) {
-    if (row && row.id) mem.outbox.set(row.id, row);
+    if (row && row.id) {
+      mem.outbox.set(row.id, row);
+      if (Number(row.seq) > outboxSeq) outboxSeq = Number(row.seq);
+    }
   }
 }
 
@@ -474,7 +478,8 @@ export async function enqueueOutbox(entry) {
     clientId: String(entry.clientId || DEFAULT_CLIENT_ID),
     payload: entry.payload ?? null,
     updatedAtMs: Number(entry.updatedAtMs) || Date.now(),
-    retries: Number(entry.retries) || 0
+    retries: Number(entry.retries) || 0,
+    seq: ++outboxSeq
   };
   mem.outbox.set(record.id, record);
   await idbPut('outbox', record);
@@ -487,12 +492,26 @@ export function getOutbox(clientId = null) {
   return all.filter((r) => r.clientId === clientId || r.entityType === 'custom_exercise');
 }
 
-export async function clearOutboxIds(ids) {
-  const list = Array.isArray(ids) ? ids : [];
-  for (const id of list) {
+export async function clearOutboxEntries(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  for (const item of list) {
+    const id = typeof item === 'string' ? item : item?.id;
+    if (!id) continue;
+    const current = mem.outbox.get(id);
+    if (!current) continue;
+    if (typeof item !== 'string') {
+      const sameSeq = item.seq !== undefined && current.seq !== undefined
+        ? current.seq === item.seq
+        : (Number(current.updatedAtMs) || 0) <= (Number(item.updatedAtMs) || 0);
+      if (!sameSeq) continue;
+    }
     mem.outbox.delete(id);
     await idbDelete('outbox', id);
   }
+}
+
+export async function clearOutboxIds(ids) {
+  return clearOutboxEntries(ids);
 }
 
 export function resetMemoryCacheForTests() {
@@ -504,6 +523,7 @@ export function resetMemoryCacheForTests() {
   mem.nutritionLogs.clear();
   mem.customExercises = [];
   mem.outbox.clear();
+  outboxSeq = 0;
   initialized = false;
 }
 
@@ -536,6 +556,7 @@ export default {
   saveCustomExercises,
   enqueueOutbox,
   getOutbox,
+  clearOutboxEntries,
   clearOutboxIds,
   resetMemoryCacheForTests
 };

@@ -361,15 +361,39 @@ export async function initAppContext({ onRenderAll, onRenderSyncStatus, onMarkTa
     onSyncStateChange: () => {
       if (typeof ctx.onRenderSyncStatus === 'function') ctx.onRenderSyncStatus();
     },
-    onRemoteMerged: ({ clientId, mergedState }) => {
-      if (clientId !== ctx.activeClientId) return;
-      const prevNav = snapshotActiveNav();
+    onRemoteMerged: ({ clientId, mergedState, clientRegistry, remoteChanged, silent }) => {
+      if (clientRegistry && Array.isArray(clientRegistry.clients) && clientRegistry.clients.length > 0) {
+        ctx.clientRegistry = clientRegistry;
+      }
+      if (clientId !== ctx.activeClientId) {
+        if (typeof ctx.onRenderSyncStatus === 'function') ctx.onRenderSyncStatus();
+        return;
+      }
       if (mergedState) {
+        const prevNav = snapshotActiveNav();
         ctx.appState = finalizeLoadedState(mergedState);
         resolveNavAfterWeeksReplace(ctx.appState, prevNav);
         persistNavState(true);
       }
       ctx.customLibrary = idbStore.getCustomExercises(true);
+
+      // Avoid interrupting the user or causing zero-diff DOM flicker on silent polls
+      if (silent && !remoteChanged) {
+        if (typeof ctx.onRenderSyncStatus === 'function') ctx.onRenderSyncStatus();
+        return;
+      }
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const isEditingStudioInput = !!(
+        silent
+        && activeEl
+        && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)
+        && activeEl.closest?.('#coachStudioRoot')
+      );
+      if (isEditingStudioInput) {
+        markTabsDirty();
+        if (typeof ctx.onRenderSyncStatus === 'function') ctx.onRenderSyncStatus();
+        return;
+      }
       if (typeof ctx.onRenderAll === 'function') ctx.onRenderAll();
     }
   });

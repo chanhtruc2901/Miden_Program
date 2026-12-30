@@ -6,7 +6,7 @@
  * - Lossless sanitization removing rogue 200kg Deadlift record & collapsing duplicate SHEET_* e1RM entries
  * - Exponential backoff retry for IndexedDB outbox flushes
  */
-import { PHANTOM_MUSCLE_NAMES, makeLogs } from '../data/defaultProgram.js';
+import { PHANTOM_MUSCLE_NAMES, makeLogs, defaultAnchorsForNewClient } from '../data/defaultProgram.js';
 import { isConfigured, selectRows, upsertRows } from './supabaseClient.js';
 
 export const CORRUPTED_E1RM_ENTRY_IDS = new Set([
@@ -312,34 +312,83 @@ export function mergeLwwByTimestamp(localItem, remoteItem) {
 }
 
 /**
- * Merges two exercise log arrays, guaranteeing NO completed set (`done: true`) is ever lost.
- * When both sides completed the same set, the newer side's load/reps/rpe wins.
+ * Returns true if a session has real user edits, completed sets, notes, or soft-delete tombstones
+ * (distinguishes user-authored sessions from untouched factory-default placeholders).
+ */
+export function sessionHasUserActivity(session) {
+  if (!session) return false;
+  if (Number(session.updatedAtMs) > 0) return true;
+  if (session.deletedAtMs) return true;
+  if (session.cardioDone) return true;
+  return (Array.isArray(session.exercises) ? session.exercises : []).some((ex) => {
+    if (!ex) return false;
+    if (Number(ex.updatedAtMs) > 0) return true;
+    if (ex.addedByMi) return true;
+    if (String(ex.traineeNote || '').trim()) return true;
+    return (Array.isArray(ex.logs) ? ex.logs : []).some((l) => l && l.done);
+  });
+}
+
+function sessionHasExtraCompletedData(mergedSession, remoteSession) {
+  if (!mergedSession || !remoteSession) return false;
+  if (mergedSession.cardioDone && !remoteSession.cardioDone) return true;
+  const rById = new Map();
+  (Array.isArray(remoteSession.exercises) ? remoteSession.exercises : []).forEach((ex) => {
+    if (ex?.id) rById.set(ex.id, ex);
+  });
+  for (const mEx of (Array.isArray(mergedSession.exercises) ? mergedSession.exercises : [])) {
+    if (!mEx) continue;
+    const rEx = mEx.id ? rById.get(mEx.id) : null;
+    const mLogs = Array.isArray(mEx.logs) ? mEx.logs : [];
+    const mHasDone = mLogs.some((l) => l && l.done);
+    if (!rEx) {
+      if (mHasDone) return true;
+      continue;
+    }
+    if (String(mEx.traineeNote || '').trim() && !String(rEx.traineeNote || '').trim()) return true;
+    const rLogs = Array.isArray(rEx.logs) ? rEx.logs : [];
+    for (let i = 0; i < mLogs.length; i++) {
+      if (mLogs[i]?.done && !rLogs[i]?.done) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Merges two exercise log arrays, guaranteeing NO completed set (`done: true`) is ever lost,
+ * while allowing the newer side (e.g., Coach edit) to cleanly reduce uncompleted set counts.
  */
 function mergeExerciseLogs(localEx, remoteEx, localSessionNewer) {
   const lLogs = Array.isArray(localEx?.logs) ? localEx.logs : [];
   const rLogs = Array.isArray(remoteEx?.logs) ? remoteEx.logs : [];
-  const maxLen = Math.max(lLogs.length, rLogs.length);
+  const primaryLogs = localSessionNewer ? lLogs : rLogs;
+  const secondaryLogs = localSessionNewer ? rLogs : lLogs;
+  const maxLen = Math.max(primaryLogs.length, secondaryLogs.length);
   const merged = [];
 
   for (let i = 0; i < maxLen; i++) {
-    const l = lLogs[i];
-    const r = rLogs[i];
-    if (l && !r) {
-      merged.push({ ...l, set: i + 1 });
-    } else if (!l && r) {
-      merged.push({ ...r, set: i + 1 });
-    } else if (l.done && !r.done) {
-      merged.push({ ...l, set: i + 1 });
-    } else if (!l.done && r.done) {
-      merged.push({ ...r, set: i + 1 });
-    } else if (l.done && r.done) {
+    const p = primaryLogs[i];
+    const s = secondaryLogs[i];
+    if (p && !s) {
+      merged.push({ ...p, set: merged.length + 1 });
+    } else if (!p && s) {
+      // Newer side reduced set count: retain extra older set ONLY if already completed
+      if (s.done) {
+        merged.push({ ...s, set: merged.length + 1 });
+      }
+    } else if (p.done && !s.done) {
+      merged.push({ ...p, set: merged.length + 1 });
+    } else if (!p.done && s.done) {
+      merged.push({ ...s, set: merged.length + 1 });
+    } else if (p.done && s.done) {
+      const l = localSessionNewer ? p : s;
+      const r = localSessionNewer ? s : p;
       const lTs = Number(l.updatedAtMs) || Number(localEx?.updatedAtMs) || 0;
       const rTs = Number(r.updatedAtMs) || Number(remoteEx?.updatedAtMs) || 0;
-      const winner = rTs > lTs ? r : (lTs > rTs ? l : (localSessionNewer ? l : r));
-      merged.push({ ...winner, set: i + 1, done: true });
+      const winner = rTs > lTs ? r : (lTs > rTs ? l : p);
+      merged.push({ ...winner, set: merged.length + 1, done: true });
     } else {
-      const winner = localSessionNewer ? l : r;
-      merged.push({ ...winner, set: i + 1 });
+      merged.push({ ...p, set: merged.length + 1 });
     }
   }
   return merged;
@@ -512,14 +561,31 @@ export function supabaseRowToSession(row) {
 /**
  * Reconstructs & Smart-Merges `weeks` from Supabase `program_sessions` rows.
  * Never mutates `selectedWeekId` or `selectedDayIndex`.
+ * Drops untouched factory-default placeholder sessions when Supabase already has an active program.
  */
-export function mergeClientProgramsSmart(localState, remoteRows) {
+export function mergeClientProgramsSmart(localState, remoteRows, opts = {}) {
   if (!Array.isArray(remoteRows) || remoteRows.length === 0) return localState;
+
+  const baseState = localState && typeof localState === 'object'
+    ? localState
+    : {
+      activeTab: 'TRAINEE',
+      selectedWeekId: '',
+      selectedDayIndex: 0,
+      selectedChartLift: 'DEADLIFT',
+      updatedAtMs: 0,
+      anchors: defaultAnchorsForNewClient(),
+      e1rmHistory: [],
+      weeks: []
+    };
+
+  const hasActiveRemote = remoteRows.some((r) => r && !r.deleted_at);
+  const pendingKeys = opts?.pendingSessionKeys instanceof Set ? opts.pendingSessionKeys : null;
 
   const weekMap = new Map();
   const localSessionMap = new Map();
 
-  (localState.weeks || []).forEach((w) => {
+  (baseState.weeks || []).forEach((w) => {
     weekMap.set(w.id, {
       id: w.id,
       blockName: w.blockName || 'Block 1',
@@ -577,10 +643,13 @@ export function mergeClientProgramsSmart(localState, remoteRows) {
     }
   });
 
-  // Retain local sessions not present remotely (e.g., created offline before first push)
+  // Retain local sessions not present remotely ONLY if they are real user-authored/pending edits
+  // (never keep untouched factory-default weeks as phantom duplicates once Supabase has active rows).
   localSessionMap.forEach(({ week, session }, key) => {
     if (handledKeys.has(key)) return;
     if (session.deletedAtMs) return;
+    const isPending = !!(pendingKeys && pendingKeys.has(key));
+    if (hasActiveRemote && !isPending && !sessionHasUserActivity(session)) return;
     if (!allMergedSessionsByWeek.has(week.id)) allMergedSessionsByWeek.set(week.id, []);
     allMergedSessionsByWeek.get(week.id).push(session);
   });
@@ -595,9 +664,59 @@ export function mergeClientProgramsSmart(localState, remoteRows) {
     .sort((a, b) => (a.weekNumber || 0) - (b.weekNumber || 0));
 
   return {
-    ...localState,
+    ...baseState,
     weeks: mergedWeeks
   };
+}
+
+function mergeClientRegistries(localReg, remoteRows) {
+  if (!Array.isArray(remoteRows) || remoteRows.length === 0) {
+    return { registry: localReg, changed: false };
+  }
+  const base = localReg && Array.isArray(localReg.clients)
+    ? structuredClone(localReg)
+    : { activeClientId: 'be-mi', clients: [] };
+  const byId = new Map(base.clients.map((c) => [c.id, c]));
+  let changed = false;
+
+  remoteRows.forEach((row) => {
+    if (!row || !row.id) return;
+    const remoteTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+    const remoteLabel = typeof row.program_meta?.programLabel === 'string'
+      ? row.program_meta.programLabel.trim()
+      : '';
+    const existing = byId.get(row.id);
+    if (!existing) {
+      const next = {
+        id: row.id,
+        name: row.name || row.id,
+        programLabel: remoteLabel || 'Program',
+        createdAt: remoteTs || Date.now(),
+        updatedAtMs: remoteTs
+      };
+      base.clients.push(next);
+      byId.set(row.id, next);
+      changed = true;
+    } else {
+      const localTs = Number(existing.updatedAtMs) || 0;
+      if (remoteTs > localTs) {
+        if (row.name && row.name !== existing.name) {
+          existing.name = row.name;
+          changed = true;
+        }
+        if (remoteLabel && remoteLabel !== existing.programLabel) {
+          existing.programLabel = remoteLabel;
+          changed = true;
+        }
+        existing.updatedAtMs = remoteTs;
+      }
+    }
+  });
+
+  if (!base.activeClientId && base.clients.length > 0) {
+    base.activeClientId = base.clients[0].id;
+  }
+  return { registry: base, changed };
 }
 
 async function withBackoff(fn, maxAttempts = 3) {
@@ -618,6 +737,8 @@ async function withBackoff(fn, maxAttempts = 3) {
 export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
   let syncTimer = null;
   let isSyncing = false;
+  let activeSyncPromise = null;
+  let pendingFollowUp = null;
   let lastError = null;
 
   function emit() {
@@ -631,7 +752,7 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
     }
   }
 
-  function scheduleSync(delayMs = 1500) {
+  function scheduleSync(delayMs = 1500, extraOpts = null) {
     clearTimeout(syncTimer);
     const cfg = store.getSupabaseConfig();
     if (!isConfigured(cfg) || !cfg.autoSync) {
@@ -643,8 +764,9 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       return;
     }
     syncTimer = setTimeout(() => {
-      syncNow({ silent: true }).catch(() => {});
+      syncNow({ silent: true, ...(extraOpts || {}) }).catch(() => {});
     }, delayMs);
+    if (typeof syncTimer?.unref === 'function') syncTimer.unref();
   }
 
   async function queueDelta(entityType, entityId, clientId, payload) {
@@ -669,7 +791,7 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       byType.get(entry.entityType).push(entry);
     }
 
-    const flushedIds = [];
+    const flushedEntries = [];
 
     const runGroup = async (entityType, table, onConflict, mapFn) => {
       const list = byType.get(entityType);
@@ -678,13 +800,16 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       if (rows.length > 0) {
         await withBackoff(() => upsertRows(cfg, table, rows, onConflict));
       }
-      list.forEach((e) => flushedIds.push(e.id));
+      list.forEach((e) => flushedEntries.push({ id: e.id, seq: e.seq, updatedAtMs: e.updatedAtMs }));
     };
 
     await runGroup('client', 'clients', 'id', (e) => ({
       id: e.clientId,
       name: e.payload.name || e.clientId,
-      program_meta: e.payload.programMeta || {},
+      program_meta: {
+        ...(e.payload.programMeta || {}),
+        ...(e.payload.programLabel ? { programLabel: e.payload.programLabel } : {})
+      },
       updated_at: new Date(e.updatedAtMs).toISOString()
     }));
 
@@ -744,12 +869,17 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       updated_at: new Date(e.updatedAtMs).toISOString()
     }));
 
-    await store.clearOutboxIds(flushedIds);
-    return flushedIds.length;
+    if (typeof store.clearOutboxEntries === 'function') {
+      await store.clearOutboxEntries(flushedEntries);
+    } else {
+      await store.clearOutboxIds(flushedEntries.map((e) => e.id));
+    }
+    return flushedEntries.length;
   }
 
   async function pullAndMergeClient(cfg, clientId) {
-    const [sessionRows, anchorRows, historyRows, nutriCfgRows, nutriLogRows, customExRows] = await Promise.all([
+    const [clientRows, sessionRows, anchorRows, historyRows, nutriCfgRows, nutriLogRows, customExRows] = await Promise.all([
+      selectRows(cfg, 'clients', { select: '*' }).catch(() => []),
       selectRows(cfg, 'program_sessions', { client_id: `eq.${clientId}`, select: '*' }),
       selectRows(cfg, 'strength_anchors', { client_id: `eq.${clientId}`, select: '*' }),
       selectRows(cfg, 'e1rm_history', { client_id: `eq.${clientId}`, select: '*' }),
@@ -758,10 +888,76 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       selectRows(cfg, 'custom_exercises', { select: '*' })
     ]);
 
+    const regMerge = mergeClientRegistries(store.getClientRegistry(), clientRows);
+    if (regMerge.changed && regMerge.registry) {
+      await store.saveClientRegistry(regMerge.registry);
+    }
+
+    const safeSessionRows = Array.isArray(sessionRows) ? sessionRows : [];
+    const activeRemoteRows = safeSessionRows.filter((r) => r && !r.deleted_at);
+    const pendingSessionKeys = new Set(
+      store.getOutbox(clientId)
+        .filter((e) => e.entityType === 'session' && e.entityId)
+        .map((e) => e.entityId)
+    );
+
     const localState = store.getState(clientId);
-    let mergedState = localState ? mergeClientProgramsSmart(localState, sessionRows) : null;
+    const buildDigest = (st) => JSON.stringify({
+      weeks: st?.weeks || [],
+      anchors: st?.anchors || {},
+      e1rm: st?.e1rmHistory || [],
+      nutriCfg: store.getNutritionConfig(clientId) || null,
+      nutriLogs: store.getNutritionLogs(clientId) || {},
+      customEx: store.getCustomExercises(true) || []
+    });
+    const beforeDigest = buildDigest(localState);
+    let mergedState = (localState || safeSessionRows.length > 0)
+      ? mergeClientProgramsSmart(localState, safeSessionRows, { pendingSessionKeys })
+      : null;
+
+    let reconciledCount = 0;
 
     if (mergedState) {
+      // Self-healing bidirectional reconciliation: if any non-outbox local session is strictly newer
+      // than Supabase (e.g., an earlier push was interrupted) or merged local completed sets onto
+      // a newer remote Coach edit, push the converged session back up automatically.
+      if (safeSessionRows.length > 0) {
+        const remoteByKey = new Map();
+        safeSessionRows.forEach((row) => {
+          const rs = supabaseRowToSession(row);
+          remoteByKey.set(`${row.week_id}::${rs.id}`, rs);
+        });
+
+        const reconcileRows = [];
+        for (const w of (mergedState.weeks || [])) {
+          for (const s of (w.sessions || [])) {
+            if (!s || s.deletedAtMs) continue;
+            const key = `${w.id}::${s.id}`;
+            if (pendingSessionKeys.has(key)) continue;
+            const remote = remoteByKey.get(key);
+            if (!remote) {
+              if (sessionHasUserActivity(s)) {
+                if (!Number(s.updatedAtMs)) s.updatedAtMs = Date.now();
+                reconcileRows.push(sessionToSupabaseRow(clientId, w, s));
+              }
+            } else if (!remote.deletedAtMs) {
+              const localTs = Number(s.updatedAtMs) || 0;
+              const remoteTs = Number(remote.updatedAtMs) || 0;
+              if (localTs > remoteTs + 5) {
+                reconcileRows.push(sessionToSupabaseRow(clientId, w, s));
+              } else if (sessionHasExtraCompletedData(s, remote)) {
+                s.updatedAtMs = Math.max(localTs, remoteTs + 10, Date.now());
+                reconcileRows.push(sessionToSupabaseRow(clientId, w, s));
+              }
+            }
+          }
+        }
+        if (reconcileRows.length > 0) {
+          await withBackoff(() => upsertRows(cfg, 'program_sessions', reconcileRows, 'id'));
+          reconciledCount = reconcileRows.length;
+        }
+      }
+
       // Merge anchors LWW
       (Array.isArray(anchorRows) ? anchorRows : []).forEach((row) => {
         const lift = row.lift_key;
@@ -856,7 +1052,125 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       await store.saveCustomExercises(Array.from(byCode.values()));
     }
 
-    return { mergedState };
+    const afterDigest = buildDigest(mergedState || localState);
+    const remoteChanged = regMerge.changed || (beforeDigest !== afterDigest);
+
+    return {
+      mergedState,
+      clientRegistry: regMerge.changed ? regMerge.registry : null,
+      remoteSessionCount: activeRemoteRows.length,
+      reconciledCount,
+      remoteChanged
+    };
+  }
+
+  async function queueFullClientSnapshot(
+    clientId,
+    clientName,
+    state,
+    nutritionConfig,
+    nutritionLogs,
+    customExercises,
+    opts = {}
+  ) {
+    const now = Date.now();
+    const includeDefaults = opts.includeDefaults !== false;
+    const forceStamp = !!opts.forceStamp;
+
+    await store.enqueueOutbox({
+      id: `client__${clientId}__${clientId}`,
+      entityType: 'client',
+      entityId: clientId,
+      clientId,
+      payload: {
+        name: clientName || clientId,
+        programLabel: opts.programLabel || '',
+        programMeta: {
+          programLabel: opts.programLabel || '',
+          selectedWeekId: state?.selectedWeekId || '',
+          selectedDayIndex: Number(state?.selectedDayIndex) || 0,
+          selectedChartLift: state?.selectedChartLift || 'DEADLIFT'
+        }
+      },
+      updatedAtMs: now
+    });
+
+    for (const w of (state?.weeks || [])) {
+      for (const s of (w.sessions || [])) {
+        if (!includeDefaults && !sessionHasUserActivity(s)) continue;
+        const ts = forceStamp ? now : (Number(s.updatedAtMs) || now);
+        await store.enqueueOutbox({
+          id: `session__${clientId}__${w.id}::${s.id}`,
+          entityType: 'session',
+          entityId: `${w.id}::${s.id}`,
+          clientId,
+          payload: { week: w, session: { ...s, updatedAtMs: ts } },
+          updatedAtMs: ts
+        });
+      }
+    }
+
+    for (const [liftKey, info] of Object.entries(state?.anchors || {})) {
+      const ts = forceStamp ? now : (Number(info?.updatedAtMs) || now);
+      await store.enqueueOutbox({
+        id: `anchor__${clientId}__${liftKey}`,
+        entityType: 'anchor',
+        entityId: liftKey,
+        clientId,
+        payload: { liftKey, ...info },
+        updatedAtMs: ts
+      });
+    }
+
+    for (const h of sanitizeAndDedupeE1RMHistory(state?.e1rmHistory || [], { includeDeleted: true })) {
+      const ts = forceStamp ? now : (Number(h.updatedAtMs) || now);
+      await store.enqueueOutbox({
+        id: `e1rm__${clientId}__${h.entryId}`,
+        entityType: 'e1rm',
+        entityId: h.entryId,
+        clientId,
+        payload: h,
+        updatedAtMs: ts
+      });
+    }
+
+    if (nutritionConfig) {
+      const ts = forceStamp ? now : (Number(nutritionConfig.updatedAtMs) || now);
+      await store.enqueueOutbox({
+        id: `nutrition_config__${clientId}__config`,
+        entityType: 'nutrition_config',
+        entityId: 'config',
+        clientId,
+        payload: { config: nutritionConfig },
+        updatedAtMs: ts
+      });
+    }
+
+    for (const [dateKey, dayLog] of Object.entries(nutritionLogs || {})) {
+      const ts = forceStamp ? now : (Number(dayLog?.updatedAtMs) || now);
+      await store.enqueueOutbox({
+        id: `nutrition_log__${clientId}__${dateKey}`,
+        entityType: 'nutrition_log',
+        entityId: dateKey,
+        clientId,
+        payload: { dateKey, dayLog },
+        updatedAtMs: ts
+      });
+    }
+
+    for (const item of (customExercises || [])) {
+      if (!item?.code) continue;
+      const ts = forceStamp ? now : (Number(item.updatedAtMs) || now);
+      await store.enqueueOutbox({
+        id: `custom_exercise__global__${item.code}`,
+        entityType: 'custom_exercise',
+        entityId: item.code,
+        clientId,
+        payload: item,
+        updatedAtMs: ts
+      });
+    }
+    emit();
   }
 
   async function syncNow(opts = {}) {
@@ -869,128 +1183,116 @@ export function createSyncEngine({ store, onSyncStateChange, onRemoteMerged }) {
       emit();
       return { ok: false, reason: 'offline', pendingCount: store.getOutbox().length };
     }
-    if (isSyncing) return { ok: false, reason: 'busy' };
+    if (isSyncing) {
+      if (!opts.silent && activeSyncPromise) {
+        await activeSyncPromise.catch(() => {});
+        if (!isSyncing) return syncNow(opts);
+      }
+      pendingFollowUp = {
+        clientId: opts.clientId || pendingFollowUp?.clientId,
+        pairMode: !!(opts.pairMode || pendingFollowUp?.pairMode),
+        silent: opts.silent !== false && (pendingFollowUp ? pendingFollowUp.silent !== false : true),
+        seedSnapshot: opts.seedSnapshot || pendingFollowUp?.seedSnapshot || null
+      };
+      return { ok: false, reason: 'busy', queuedFollowUp: true, pendingCount: store.getOutbox().length };
+    }
 
     isSyncing = true;
     lastError = null;
     emit();
 
-    try {
-      const clientId = opts.clientId || store.getClientRegistry()?.activeClientId || 'be-mi';
-      const pending = store.getOutbox();
-      let pushedCount = 0;
-      if (pending.length > 0) {
-        pushedCount = await pushOutboxRows(cfg, pending);
-      }
-      const { mergedState } = await pullAndMergeClient(cfg, clientId);
+    const run = (async () => {
+      try {
+        const clientId = opts.clientId || store.getClientRegistry()?.activeClientId || 'be-mi';
+        let pushedCount = 0;
+        let seededEmptyCloud = false;
+        let pullRes;
 
-      const updatedCfg = await store.saveSupabaseConfig({
-        ...cfg,
-        lastSyncedAt: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-        lastSyncedAtMs: Date.now()
-      });
+        if (opts.pairMode) {
+          // Pull-first pairing: NEVER overwrite an existing Supabase database with stale defaults
+          // from a newly connected second device.
+          pullRes = await pullAndMergeClient(cfg, clientId);
+          pushedCount += pullRes.reconciledCount || 0;
 
-      if (typeof onRemoteMerged === 'function') {
-        onRemoteMerged({ clientId, mergedState, config: updatedCfg, pushedCount });
-      }
-      isSyncing = false;
-      emit();
-      return { ok: true, pushedCount, pendingCount: store.getOutbox().length };
-    } catch (err) {
-      lastError = err?.message || 'Sync error';
-      isSyncing = false;
-      emit();
-      return { ok: false, reason: 'error', message: lastError, pendingCount: store.getOutbox().length };
-    }
-  }
+          if (pullRes.remoteSessionCount === 0 && opts.seedSnapshot) {
+            const snap = opts.seedSnapshot;
+            await queueFullClientSnapshot(
+              clientId,
+              snap.clientName,
+              snap.state || store.getState(clientId),
+              snap.nutritionConfig,
+              snap.nutritionLogs,
+              snap.customExercises,
+              { includeDefaults: true, forceStamp: false, programLabel: snap.programLabel || '' }
+            );
+            seededEmptyCloud = true;
+          }
 
-  async function queueFullClientSnapshot(clientId, clientName, state, nutritionConfig, nutritionLogs, customExercises) {
-    const now = Date.now();
-    await store.enqueueOutbox({
-      id: `client__${clientId}__${clientId}`,
-      entityType: 'client',
-      entityId: clientId,
-      clientId,
-      payload: {
-        name: clientName || clientId,
-        programMeta: {
-          selectedWeekId: state?.selectedWeekId || '',
-          selectedDayIndex: Number(state?.selectedDayIndex) || 0,
-          selectedChartLift: state?.selectedChartLift || 'DEADLIFT'
+          const pendingAfterPull = store.getOutbox();
+          if (pendingAfterPull.length > 0) {
+            pushedCount += await pushOutboxRows(cfg, pendingAfterPull);
+          }
+        } else {
+          const pending = store.getOutbox();
+          if (pending.length > 0) {
+            pushedCount += await pushOutboxRows(cfg, pending);
+          }
+          pullRes = await pullAndMergeClient(cfg, clientId);
+          pushedCount += pullRes.reconciledCount || 0;
         }
-      },
-      updatedAtMs: now
-    });
 
-    for (const w of (state?.weeks || [])) {
-      for (const s of (w.sessions || [])) {
-        await store.enqueueOutbox({
-          id: `session__${clientId}__${w.id}::${s.id}`,
-          entityType: 'session',
-          entityId: `${w.id}::${s.id}`,
-          clientId,
-          payload: { week: w, session: { ...s, updatedAtMs: s.updatedAtMs || now } },
-          updatedAtMs: s.updatedAtMs || now
+        const updatedCfg = await store.saveSupabaseConfig({
+          ...cfg,
+          lastSyncedAt: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+          lastSyncedAtMs: Date.now()
         });
+
+        if (typeof onRemoteMerged === 'function') {
+          onRemoteMerged({
+            clientId,
+            mergedState: pullRes.mergedState,
+            clientRegistry: pullRes.clientRegistry,
+            config: updatedCfg,
+            pushedCount,
+            pulledSessions: pullRes.remoteSessionCount,
+            remoteChanged: pullRes.remoteChanged,
+            silent: !!opts.silent
+          });
+        }
+
+        return {
+          ok: true,
+          pushedCount,
+          pulledSessions: pullRes.remoteSessionCount,
+          remoteChanged: pullRes.remoteChanged,
+          seededEmptyCloud,
+          pendingCount: store.getOutbox().length
+        };
+      } catch (err) {
+        lastError = err?.message || 'Sync error';
+        return { ok: false, reason: 'error', message: lastError, pendingCount: store.getOutbox().length };
+      } finally {
+        isSyncing = false;
+        activeSyncPromise = null;
+        emit();
+
+        // If new edits arrived while this sync was in-flight (or another sync was requested), flush them!
+        const nextFollowUp = pendingFollowUp;
+        pendingFollowUp = null;
+        const stillOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        const latestCfg = store.getSupabaseConfig();
+        if (!lastError && stillOnline && isConfigured(latestCfg)) {
+          if (nextFollowUp) {
+            scheduleSync(200, nextFollowUp);
+          } else if (latestCfg.autoSync && store.getOutbox().length > 0) {
+            scheduleSync(250, { clientId: opts.clientId, silent: true });
+          }
+        }
       }
-    }
+    })();
 
-    for (const [liftKey, info] of Object.entries(state?.anchors || {})) {
-      await store.enqueueOutbox({
-        id: `anchor__${clientId}__${liftKey}`,
-        entityType: 'anchor',
-        entityId: liftKey,
-        clientId,
-        payload: { liftKey, ...info },
-        updatedAtMs: info?.updatedAtMs || now
-      });
-    }
-
-    for (const h of sanitizeAndDedupeE1RMHistory(state?.e1rmHistory || [], { includeDeleted: true })) {
-      await store.enqueueOutbox({
-        id: `e1rm__${clientId}__${h.entryId}`,
-        entityType: 'e1rm',
-        entityId: h.entryId,
-        clientId,
-        payload: h,
-        updatedAtMs: h.updatedAtMs || now
-      });
-    }
-
-    if (nutritionConfig) {
-      await store.enqueueOutbox({
-        id: `nutrition_config__${clientId}__config`,
-        entityType: 'nutrition_config',
-        entityId: 'config',
-        clientId,
-        payload: { config: nutritionConfig },
-        updatedAtMs: nutritionConfig.updatedAtMs || now
-      });
-    }
-
-    for (const [dateKey, dayLog] of Object.entries(nutritionLogs || {})) {
-      await store.enqueueOutbox({
-        id: `nutrition_log__${clientId}__${dateKey}`,
-        entityType: 'nutrition_log',
-        entityId: dateKey,
-        clientId,
-        payload: { dateKey, dayLog },
-        updatedAtMs: dayLog?.updatedAtMs || now
-      });
-    }
-
-    for (const item of (customExercises || [])) {
-      if (!item?.code) continue;
-      await store.enqueueOutbox({
-        id: `custom_exercise__global__${item.code}`,
-        entityType: 'custom_exercise',
-        entityId: item.code,
-        clientId,
-        payload: item,
-        updatedAtMs: item.updatedAtMs || now
-      });
-    }
-    emit();
+    activeSyncPromise = run;
+    return run;
   }
 
   return {

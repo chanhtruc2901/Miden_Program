@@ -727,9 +727,15 @@ export function studioDuplicateDay(sessionIdx) {
     logs: makeLogs(ex.sets, ex.unit === 'BW' ? 0 : ex.load, ex.reps, ex.logs?.[0]?.rpe || 8.0)
   }));
   week.sessions.splice(sessionIdx + 1, 0, copy);
-  week.sessions.forEach((s, i) => { s.dayOrder = i + 1; });
+  week.sessions.forEach((s, i) => {
+    const nextOrder = i + 1;
+    if (s === copy || Number(s.dayOrder) !== nextOrder) {
+      s.dayOrder = nextOrder;
+      s.updatedAtMs = now;
+      queueSessionDelta(week, s);
+    }
+  });
   studioState.selectedDayIdx = sessionIdx + 1;
-  queueSessionDelta(week, copy);
   triggerRenderAll();
   showToast(`Duplicated ${src.dayShort}`);
 }

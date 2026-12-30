@@ -393,11 +393,43 @@ window.addEventListener('popstate', () => {
   renderAll();
 });
 
+let lastForegroundSyncAt = 0;
+
+function triggerForegroundSync(force = false) {
+  if (!ctx.syncEngine) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  const now = Date.now();
+  if (!force && now - lastForegroundSyncAt < 10000) return;
+  lastForegroundSyncAt = now;
+  ctx.syncEngine.syncNow({ clientId: ctx.activeClientId, silent: true }).catch(() => {});
+}
+
 window.addEventListener('online', () => {
   updateSyncStatusUI();
-  ctx.syncEngine?.syncNow({ clientId: ctx.activeClientId }).catch(() => {});
+  triggerForegroundSync(true);
 });
 window.addEventListener('offline', updateSyncStatusUI);
+
+// Auto-pull latest workouts whenever iOS PWA resumes from background or regains focus
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    triggerForegroundSync(false);
+  }
+});
+window.addEventListener('pageshow', (evt) => {
+  if (evt.persisted) triggerForegroundSync(true);
+});
+window.addEventListener('focus', () => {
+  triggerForegroundSync(false);
+});
+
+// Lightweight background refresh while app stays open on screen (only re-renders when data changes)
+setInterval(() => {
+  if (document.visibilityState === 'visible') {
+    triggerForegroundSync(false);
+  }
+}, 60000);
 
 // Graceful runtime error recovery toast
 window.addEventListener('error', (evt) => {
@@ -473,7 +505,8 @@ async function boot() {
 
   // Silent background delta sync with Supabase if paired and online
   if (navigator.onLine !== false) {
-    ctx.syncEngine?.syncNow({ clientId: ctx.activeClientId }).catch(() => {});
+    lastForegroundSyncAt = Date.now();
+    ctx.syncEngine?.syncNow({ clientId: ctx.activeClientId, silent: true }).catch(() => {});
   }
 }
 
