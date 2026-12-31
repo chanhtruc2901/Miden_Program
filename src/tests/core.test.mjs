@@ -1301,3 +1301,39 @@ test('Outbox flush race preserves newer in-flight edit & self-healing reconcilia
     globalThis.fetch = origFetch;
   }
 });
+
+test('iOS 26 Liquid Glass design tokens, sliding nav lens, progressive fallback, and motion guardrails pass', () => {
+  const tokensCss = fs.readFileSync(path.join(ROOT, 'src/styles/tokens.css'), 'utf8');
+  const appCss = fs.readFileSync(path.join(ROOT, 'src/styles/app.css'), 'utf8');
+  const nutriCss = fs.readFileSync(path.join(ROOT, 'src/styles/nutrition.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+
+  // Verify Liquid Glass token parity across Light and Dark blocks
+  const darkIdx = tokensCss.indexOf('[data-theme="dark"]');
+  const lightBlock = tokensCss.slice(0, darkIdx);
+  const darkBlock = tokensCss.slice(darkIdx);
+  [
+    '--canvas-mesh',
+    '--glass-bg-chrome',
+    '--glass-bg-dock',
+    '--glass-bg-card',
+    '--glass-bg-sheet',
+    '--glass-bg-lens',
+    '--glass-lens-text',
+    '--glass-border',
+    '--glass-shadow-dock',
+    '--glass-shadow-lens'
+  ].forEach((tok) => {
+    assert.ok(lightBlock.includes(tok), `Light theme missing Liquid Glass token ${tok}`);
+    assert.ok(darkBlock.includes(tok), `Dark theme missing Liquid Glass token ${tok}`);
+  });
+
+  // Sliding Liquid Glass capsule indicator in nav
+  assert.ok(html.includes('id="bottomNav"') && html.includes('id="navGlassPill"'), 'Bottom nav must include sliding Liquid Glass lens');
+  assert.ok(mainJs.includes('--active-tab-idx'), 'switchTab must update --active-tab-idx for sliding lens');
+  assert.ok(appCss.includes('.nav-glass-indicator') && appCss.includes('@supports not ((backdrop-filter: blur(1px))'));
+  assert.ok(nutriCss.includes('@supports not ((backdrop-filter: blur(1px))'));
+  assert.ok(!/transition\s*:\s*all\b/.test(appCss + nutriCss), 'Never use transition: all');
+});
+

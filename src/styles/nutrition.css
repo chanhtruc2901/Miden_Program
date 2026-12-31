@@ -1458,3 +1458,75 @@
     color: var(--text-secondary);
 }
 
+/* =====================================================================
+   MiTrack v9.4.2 — iOS 26 Liquid Glass Nutrition Surface Harmony
+   ===================================================================== */
+.nutri-summary-card,
+.nutri-meal-card,
+.nutri-adherence-card {
+    background: var(--glass-bg-card);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow-card);
+}
+
+.nutri-meal-card.is-done {
+    background: var(--glass-bg-card-done);
+    background-image: var(--glass-sheen);
+    border-color: var(--sage-border);
+}
+
+.nutri-guide-btn,
+.nutri-chip-btn,
+.nutri-check-btn,
+.nutri-shuffle-btn,
+.nutri-streak-pill {
+    background: var(--glass-bg-pill);
+    border-color: var(--glass-border-outer);
+    box-shadow: var(--glass-shadow-pill);
+}
+
+.nutri-coach-btn,
+.nutri-scan-btn.is-plate-open {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: transparent;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), var(--shadow-xs);
+}
+
+.nutri-check-btn.is-done {
+    background: var(--sage);
+    border-color: transparent;
+    color: var(--sage-text-on);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 10px rgba(46, 107, 78, 0.24);
+}
+
+.nutri-portion-row,
+.nutri-idea-box,
+.nutri-hand-card,
+.nutri-rule-card {
+    background: var(--glass-bg-pill);
+    border-color: var(--glass-border-outer);
+    box-shadow: inset 0 1px 0 var(--glass-border);
+}
+
+.nutri-day-dot-btn.is-selected {
+    background: var(--glass-bg-lens);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shadow-pill);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .nutri-summary-card,
+    .nutri-meal-card,
+    .nutri-adherence-card {
+        background: var(--bg-surface);
+        background-image: none;
+    }
+
+    .nutri-meal-card.is-done {
+        background: var(--ex-done-bg);
+    }
+}

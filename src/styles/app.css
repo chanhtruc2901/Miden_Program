@@ -1380,7 +1380,7 @@ button:disabled {
 
 .calc-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: 1.42fr 0.8fr 0.84fr;
     gap: 8px;
     margin-top: 10px;
 }
@@ -3960,6 +3960,431 @@ button:disabled {
     gap: 8px;
     justify-content: flex-end;
     flex-wrap: wrap;
+}
+
+/* =====================================================================
+   MiTrack v9.4.2 — iOS 26 Liquid Glass × Pantone Warm Neutrals
+   Applies translucent optical glass, specular rim highlights, warm
+   ambient mesh depth, and a fluid sliding nav capsule lens while
+   preserving the iOS Safari 100dvh flex App Shell & WCAG AA contrast.
+   ===================================================================== */
+
+.app-shell {
+    background: var(--canvas-mesh);
+}
+
+.app-header {
+    background: var(--glass-bg-chrome);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    border-bottom: 1px solid var(--glass-border-outer);
+    box-shadow:
+        inset 0 -1px 0 var(--glass-border),
+        0 4px 18px rgba(58, 40, 25, 0.06);
+}
+
+[data-theme="dark"] .app-header {
+    box-shadow:
+        inset 0 -1px 0 var(--glass-border),
+        0 6px 22px rgba(0, 0, 0, 0.36);
+}
+
+.app-scroll {
+    scroll-padding-bottom: 104px;
+}
+
+.app-main {
+    padding: 14px 16px 108px;
+}
+
+@media (min-width: 1024px) {
+    .app-main {
+        padding-top: 20px;
+        padding-bottom: 112px;
+    }
+}
+
+/* Floating Liquid Glass Capsule Dock (flex-child overlap: zero iOS position:fixed drift) */
+.bottom-nav-dock {
+    margin-top: -76px;
+    padding: 10px 14px max(12px, calc(var(--safe-bottom) + 8px));
+    background: var(--glass-dock-fade);
+    pointer-events: none;
+}
+
+.bottom-nav {
+    position: relative;
+    pointer-events: auto;
+    width: min(100%, 448px);
+    padding: 4px;
+    gap: 0;
+    background: var(--glass-bg-dock);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-lg)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-lg)) saturate(var(--glass-sat));
+    border: 1px solid var(--glass-border-dock);
+    box-shadow: var(--glass-shadow-dock);
+}
+
+.nav-glass-indicator {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: calc((100% - 8px) / 4);
+    border-radius: var(--radius-pill);
+    background: var(--glass-bg-lens);
+    background-image: var(--glass-sheen);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow-lens);
+    transform: translateX(calc(var(--active-tab-idx, 0) * 100%));
+    transition: transform 280ms var(--ease-liquid), opacity 180ms ease-out;
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform;
+}
+
+.nav-btn {
+    position: relative;
+    z-index: 1;
+    background: transparent;
+    transition: transform 120ms ease-out, color 160ms ease-out, opacity 140ms ease-out;
+}
+
+.nav-btn .nav-icon {
+    transition: transform 200ms var(--ease-out);
+}
+
+.nav-btn.active {
+    background: transparent;
+    color: var(--glass-lens-text);
+    box-shadow: none;
+}
+
+.nav-btn.active .nav-icon {
+    transform: scale(1.06);
+}
+
+/* Header & Toolbar Liquid Glass Controls */
+.btn-icon-soft,
+.btn-pill-soft,
+.client-chip {
+    background: var(--glass-bg-pill);
+    background-image: var(--glass-sheen);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow-pill);
+}
+
+.btn-icon-soft:hover,
+.btn-pill-soft:hover,
+.client-chip:hover {
+    border-color: var(--border-strong);
+}
+
+.btn-pill-primary,
+.btn-primary,
+.btn-full-primary,
+.btn-complete-sync {
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.24),
+        var(--shadow-hero);
+}
+
+[data-theme="dark"] .btn-pill-primary,
+[data-theme="dark"] .btn-primary,
+[data-theme="dark"] .btn-full-primary,
+[data-theme="dark"] .btn-complete-sync {
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        var(--shadow-hero);
+}
+
+/* Primary Cards & Exercise Cards — Luminous Frosted Glass */
+.card,
+.ex-card {
+    background: var(--glass-bg-card);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow-card);
+}
+
+.ex-card.completed {
+    background: var(--glass-bg-card-done);
+    background-image: var(--glass-sheen);
+    border-color: var(--sage-border);
+}
+
+.bulk-edit-bar {
+    background: var(--glass-bg-sheet);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    box-shadow: var(--glass-shadow-card);
+}
+
+/* Hero Banner & 1RM Calculator Result — Deep Smoked Espresso Glass */
+.hero-banner,
+.calc-result-box {
+    position: relative;
+    overflow: hidden;
+    background: var(--glass-hero-bg);
+    border: 1px solid var(--border-hero-chip);
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 248, 236, 0.24),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+        var(--shadow-hero);
+}
+
+.hero-banner::before,
+.calc-result-box::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--glass-hero-sheen);
+    pointer-events: none;
+    border-radius: inherit;
+}
+
+.hero-banner > *,
+.calc-result-box > * {
+    position: relative;
+    z-index: 1;
+}
+
+.hero-icon-btn {
+    background: rgba(255, 248, 238, 0.14);
+    backdrop-filter: blur(12px) saturate(160%);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    border: 1px solid rgba(255, 248, 238, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Frosted Interactive Chips, Day Pills, Set Pills & Segmented Controls */
+.day-chip,
+.quick-set-pill,
+.btn-outline,
+.btn-soft,
+.lift-filter-btn,
+.lib-chip,
+.set-done-btn,
+.mini-ctrl-btn {
+    background: var(--glass-bg-pill);
+    border: 1px solid var(--glass-border-outer);
+    box-shadow: var(--glass-shadow-pill);
+}
+
+.day-chip.active,
+.lift-filter-btn.active,
+.lib-chip.active,
+.btn-outline.edit-active {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--accent-text);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.26),
+        var(--shadow-xs);
+}
+
+.quick-set-pill.done,
+.set-done-btn.is-done,
+.cardio-toggle-btn.is-done {
+    background: var(--sage);
+    border-color: transparent;
+    color: var(--sage-text-on);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        0 3px 10px rgba(46, 107, 78, 0.24);
+}
+
+.seg-tabs,
+.theme-seg,
+.move-day-bar {
+    background: var(--glass-bg-track);
+    border: 1px solid var(--glass-border-outer);
+    box-shadow: inset 0 1px 2px rgba(58, 40, 25, 0.08);
+}
+
+.theme-seg {
+    padding: 3px;
+    gap: 3px;
+    border-radius: var(--radius-pill);
+}
+
+.theme-seg .step-chip {
+    min-height: 34px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.seg-tab.active,
+.step-chip.active,
+.theme-seg .step-chip.active {
+    background: var(--glass-bg-lens);
+    color: var(--glass-lens-text);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shadow-lens);
+}
+
+.stat-box,
+.anchor-card,
+.planner-session-row,
+.meso-card,
+.settings-card,
+.set-row-box,
+.chart-summary-row {
+    background: var(--glass-bg-pill);
+    border: 1px solid var(--glass-border-outer);
+    box-shadow: inset 0 1px 0 var(--glass-border);
+}
+
+.stat-box,
+.anchor-card,
+.planner-session-row,
+.meso-card {
+    border-radius: var(--radius-md);
+}
+
+.field-input,
+.field-select,
+.paste-config-input {
+    background-color: var(--glass-bg-pill);
+    border-color: var(--glass-border-outer);
+    box-shadow: inset 0 1px 2px rgba(58, 40, 25, 0.05);
+}
+
+[data-theme="dark"] .field-input,
+[data-theme="dark"] .field-select,
+[data-theme="dark"] .paste-config-input {
+    background-color: rgba(24, 19, 15, 0.72);
+    border-color: var(--border-subtle);
+}
+
+/* Liquid Glass Modals & Bottom Sheets with Native iOS Grabber */
+.modal-backdrop {
+    backdrop-filter: blur(12px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+}
+
+.modal-sheet {
+    background: var(--glass-bg-sheet);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur-lg)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-lg)) saturate(var(--glass-sat));
+    border: 1px solid var(--glass-border-dock);
+    box-shadow: var(--glass-shadow-sheet);
+}
+
+.modal-sheet::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--border-strong);
+    opacity: 0.45;
+    margin: -6px auto 0;
+    flex-shrink: 0;
+}
+
+@media (min-width: 640px) {
+    .modal-sheet {
+        box-shadow:
+            inset 0 1.5px 0 var(--glass-border),
+            var(--shadow-modal);
+    }
+
+    .modal-sheet::before {
+        display: none;
+    }
+}
+
+.modal-close {
+    background: var(--glass-bg-pill);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow-pill);
+}
+
+/* Frosted Floating Toast above Liquid Glass Dock */
+.toast-banner {
+    bottom: calc(88px + var(--safe-bottom));
+    background: var(--glass-bg-toast);
+    backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+    border: 1px solid rgba(255, 248, 236, 0.24);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.24),
+        var(--shadow-modal);
+}
+
+/* Desktop Liquid Glass Surfaces (Planner Mode Switcher & Coach Studio) */
+@media (min-width: 1024px) {
+    .planner-mode-bar {
+        background: var(--glass-bg-dock);
+        backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+        -webkit-backdrop-filter: blur(var(--glass-blur-md)) saturate(var(--glass-sat));
+        border: 1px solid var(--glass-border-dock);
+        box-shadow: var(--glass-shadow-pill);
+    }
+
+    .planner-mode-bar .seg-tab.active {
+        background: var(--glass-bg-lens);
+        color: var(--glass-lens-text);
+        box-shadow: var(--glass-shadow-lens);
+    }
+
+    .studio-toolbar,
+    .studio-drawer,
+    .studio-inspector,
+    .studio-day-card {
+        background: var(--glass-bg-card);
+        background-image: var(--glass-sheen);
+        backdrop-filter: blur(var(--glass-blur-sm)) saturate(165%);
+        -webkit-backdrop-filter: blur(var(--glass-blur-sm)) saturate(165%);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--glass-shadow-card);
+    }
+
+    .studio-day-card.is-active-day {
+        border-color: var(--border-strong);
+    }
+
+    .studio-insp-seg {
+        background: var(--glass-bg-track);
+        border: 1px solid var(--glass-border-outer);
+    }
+
+    .studio-insp-seg button.active {
+        background: var(--glass-bg-lens);
+        color: var(--glass-lens-text);
+        box-shadow: var(--glass-shadow-pill);
+    }
+}
+
+/* Progressive fallback for environments without backdrop-filter support */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .app-header,
+    .bottom-nav,
+    .card,
+    .ex-card,
+    .modal-sheet,
+    .bulk-edit-bar {
+        background: var(--bg-surface);
+        background-image: none;
+    }
+
+    .ex-card.completed {
+        background: var(--ex-done-bg);
+    }
+
+    .toast-banner {
+        background: var(--bg-toast);
+    }
 }
 
 /* Reduced Motion Preference Gate */

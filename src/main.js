@@ -188,6 +188,11 @@ function switchTab(tabName) {
   ctx.appState.activeTab = target;
   saveStateLocal(false);
 
+  const navEl = document.getElementById('bottomNav');
+  if (navEl) {
+    navEl.style.setProperty('--active-tab-idx', String(Math.max(0, VALID_TABS.indexOf(target))));
+  }
+
   VALID_TABS.forEach((t) => {
     const viewId = `view${t.charAt(0)}${t.slice(1).toLowerCase()}`;
     const viewEl = document.getElementById(viewId);
